@@ -1,0 +1,396 @@
+# Incident Timeline System — API Specification
+
+> POC scope. MVP+ additions are noted inline but not implemented at POC stage.
+
+---
+
+## Base URL
+
+```
+http://localhost:5000
+```
+
+---
+
+## Endpoints
+
+### 1. Ingest events
+
+```
+POST /events/ingest
+```
+
+Accepts a batch of mixed events from any combination of sources. Events are persisted immediately to the `events` collection before normalization. The raw ingested record is preserved as evidence regardless of downstream pipeline operations.
+
+Deduplication happens at ingestion time. Before persisting each event, ingestion checks for an exact match on `timestamp + source + service + message` via a unique compound index. Duplicate events are dropped and counted in `duplicatesDropped`. Normalization owns no deduplication logic.
+
+#### Request body
+
+```json
+{
+  "events": [
+    {
+      "timestamp": "2024-03-15T14:03:00Z",
+      "source": "deployment",
+      "service": "payment-api",
+      "type": "deploy_start",
+      "message": "Deployment started: payment-api v2.4.1. Triggered by: ci-pipeline.",
+      "anomaly": false
+    },
+    {
+      "timestamp": "2024-03-15T14:03:22Z",
+      "source": "logs",
+      "service": "payment-api",
+      "type": "error",
+      "message": "QueueDepth exceeded threshold: 847. Expected: <50.",
+      "anomaly": true
+    }
+  ]
+}
+```
+
+#### Request fields
+
+| Field | Type | Required | Notes |
+|-------|------|----------|-------|
+| `events` | array | ✅ | Minimum 1 event |
+| `events[].timestamp` | string (ISO 8601) | ✅ | Any timezone — normalized to UTC by pipeline |
+| `events[].source` | enum | ✅ | `logs`, `deployment`. `queue` added at MVP |
+| `events[].service` | string | ✅ | e.g. `payment-api`, `order-processor` |
+| `events[].type` | string | ✅ | `info`, `warn`, `error` for logs; `deploy_start`, `deploy_complete` for deployment |
+| `events[].message` | string | ✅ | Human-readable summary only — not raw stack traces. Part of the dedup index; values over 1024 bytes risk false duplicate matches. |
+| `events[].anomaly` | bool | ❌ | Seed/test use only. Ignored if absent. Never a required field. |
+
+#### Response `200 OK`
+
+```json
+{
+  "ingested": 2,
+  "duplicatesDropped": 0
+}
+```
+
+#### Response fields
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `ingested` | int | Count of events successfully persisted |
+| `duplicatesDropped` | int | Count of events dropped by deduplication (identical `timestamp + source + service + message`) |
+
+#### Error responses
+
+| Status | Condition |
+|--------|-----------|
+| `400` | Missing required fields, unparseable timestamp, empty events array |
+| `422` | Unknown `source` value |
+
+---
+
+### 2. Reconstruct incident timeline
+
+```
+POST /incidents/reconstruct
+```
+
+Queries events by window, normalizes, sorts chronologically, and assembles the timeline. Persists the incident record (metadata and counts only — the timeline array is never stored). Returns the assembled timeline in the response.
+
+If `incidentId` is provided, the existing incident record is updated with the new window. If omitted, a new incident record is created and a generated `incidentId` is returned.
+
+Reconstruction and persistence are one atomic operation.
+
+#### Request body
+
+```json
+{
+  "incidentId": "inc-2024-03-15-001",
+  "window": {
+    "start": "2024-03-15T14:00:00Z",
+    "end":   "2024-03-15T14:25:00Z"
+  },
+  "services": ["payment-api", "order-processor"],
+  "discoveredBy": "dan@company.com",
+  "severity": "high",
+  "notes": "Triggered after deploy alert from CI pipeline."
+}
+```
+
+#### Request fields
+
+| Field | Type | Required | Notes |
+|-------|------|----------|-------|
+| `incidentId` | string | ❌ | If provided, updates existing record. If omitted, creates new. |
+| `window.start` | string (ISO 8601 UTC) | ✅ | Inclusive |
+| `window.end` | string (ISO 8601 UTC) | ✅ | Inclusive |
+| `services` | string[] | ❌ | Filter events to these services only. If omitted, all services in window are included. |
+| `discoveredBy` | string | ❌ | Metadata — who initiated the reconstruction |
+| `severity` | string | ❌ | Metadata — e.g. `low`, `medium`, `high`, `critical` |
+| `notes` | string | ❌ | Metadata — free text |
+
+#### Response `200 OK`
+
+```json
+{
+  "incidentId": "inc-2024-03-15-001",
+  "window": {
+    "start": "2024-03-15T14:00:00Z",
+    "end":   "2024-03-15T14:25:00Z"
+  },
+  "services": ["payment-api", "order-processor"],
+  "eventCount": 32,
+  "anomalyCount": 13,
+  "discoveredBy": "dan@company.com",
+  "severity": "high",
+  "notes": "Triggered after deploy alert from CI pipeline.",
+  "createdAt": "2024-03-15T14:32:00Z",
+  "updatedAt": "2024-03-15T14:32:00Z",
+  "timeline": [
+    {
+      "timestamp": "2024-03-15T14:00:05Z",
+      "source": "logs",
+      "service": "payment-api",
+      "type": "info",
+      "message": "Application started. Listening on port 5000.",
+      "anomaly": false
+    },
+    {
+      "timestamp": "2024-03-15T14:03:00Z",
+      "source": "deployment",
+      "service": "payment-api",
+      "type": "deploy_start",
+      "message": "Deployment started: payment-api v2.4.1.",
+      "anomaly": false
+    },
+    {
+      "timestamp": "2024-03-15T14:03:22Z",
+      "source": "logs",
+      "service": "payment-api",
+      "type": "error",
+      "message": "QueueDepth exceeded threshold: 847. Expected: <50.",
+      "anomaly": true
+    }
+  ],
+  "ai": null
+}
+```
+
+#### Response fields
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `incidentId` | string | Stable identifier. Generated on creation, unchanged on update. |
+| `window` | object | The window used for this reconstruction |
+| `services` | string[] | Services included. Null if no filter was applied. |
+| `eventCount` | int | Total events in timeline. Computed at reconstruction time and cached on the incident record. |
+| `anomalyCount` | int | Count of events with `anomaly: true`. Cached alongside `eventCount`. |
+| `discoveredBy` | string | From request metadata |
+| `severity` | string | From request metadata |
+| `notes` | string | From request metadata |
+| `createdAt` | string (UTC) | Timestamp of first reconstruction |
+| `updatedAt` | string (UTC) | Timestamp of most recent reconstruction |
+| `timeline` | array | Chronologically ordered event summaries assembled at request time from the events collection — never stored on the incident document. See timeline entry fields below. |
+| `ai` | object\|null | Always `null` at POC. Populated at MVP+ — see AI fields below. |
+
+#### Timeline entry fields
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `timestamp` | string (UTC) | Normalized timestamp |
+| `source` | string | `logs`, `deployment`, `queue` (MVP+) |
+| `service` | string | Service name |
+| `type` | string | Normalized event type |
+| `message` | string | Event message |
+| `anomaly` | bool | System-assigned at Scaling Phase 1. At POC reflects seed value if present, otherwise `false`. Unreliable for non-seed events until Scaling Phase 1. |
+
+#### AI fields — MVP+ only
+
+```json
+"ai": {
+  "mode": "confident",
+  "summary": "A deployment of payment-api at 14:03 triggered a queue depth spike, causing processing delays by 14:07.",
+  "rootCauseHypotheses": [
+    {
+      "rank": 1,
+      "confidence": "high",
+      "description": "Deployment v2.4.1 introduced a connection pool misconfiguration stalling queue consumer threads.",
+      "triggerEvent": {
+        "timestamp": "2024-03-15T14:03:00Z",
+        "service": "payment-api",
+        "type": "deploy_start"
+      }
+    }
+  ]
+}
+```
+
+#### Error responses
+
+| Status | Condition |
+|--------|-----------|
+| `400` | Missing window, unparseable timestamps, end before start |
+| `404` | `incidentId` provided but not found |
+
+---
+
+### 3. Get incident record
+
+```
+GET /incidents/{incidentId}
+```
+
+Returns the stored incident record with the timeline assembled at query time from the events collection. Identical response shape to `POST /incidents/reconstruct`. No re-reconstruction — stored metadata and counts are returned as-is; the timeline is assembled fresh from the current window.
+
+#### Error responses
+
+| Status | Condition |
+|--------|-----------|
+| `404` | Incident not found |
+
+---
+
+### 4. Get incident events (full detail)
+
+```
+GET /incidents/{incidentId}/events
+```
+
+Returns the full event objects for an incident. Loads the incident document, reads its current `window` and `services`, and queries the events collection with those parameters plus any additional filters. Always reflects the current window — even after a window update via reconstruct.
+
+#### Query parameters
+
+| Parameter | Type | Required | Notes |
+|-----------|------|----------|-------|
+| `type` | string | ❌ | Filter by event type. e.g. `?type=error` |
+| `anomaly` | bool | ❌ | Filter by anomaly flag. e.g. `?anomaly=true` |
+
+Both filters can be combined: `?type=error&anomaly=true`
+
+#### Response `200 OK`
+
+```json
+{
+  "incidentId": "inc-2024-03-15-001",
+  "filters": {
+    "type": "error",
+    "anomaly": true
+  },
+  "eventCount": 9,
+  "events": [
+    {
+      "id": "evt-001",
+      "timestamp": "2024-03-15T14:03:22Z",
+      "source": "logs",
+      "service": "payment-api",
+      "type": "error",
+      "message": "QueueDepth exceeded threshold: 847. Expected: <50. Consumer threads stalled.",
+      "anomaly": true,
+      "ingestedAt": "2024-03-15T14:30:00Z",
+      "normalizedAt": "2024-03-15T14:30:01Z"
+    }
+  ]
+}
+```
+
+#### Response fields
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `incidentId` | string | The incident these events belong to |
+| `filters` | object | Echo of applied filters. Omitted fields were not filtered on. |
+| `eventCount` | int | Count of events returned after filtering |
+| `events` | array | Full event objects — see full event fields below |
+
+#### Full event fields
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `id` | string | Internal event identifier |
+| `timestamp` | string (UTC) | Normalized timestamp |
+| `source` | string | Event source |
+| `service` | string | Service name |
+| `type` | string | Normalized event type |
+| `message` | string | Full event message |
+| `anomaly` | bool | Anomaly flag |
+| `ingestedAt` | string (UTC) | When the event was received by the ingestion endpoint |
+| `normalizedAt` | string (UTC) | When normalization pipeline ran on this event |
+
+#### Error responses
+
+| Status | Condition |
+|--------|-----------|
+| `404` | Incident not found |
+| `400` | Invalid `anomaly` value (not parseable as bool) |
+
+---
+
+### 5. Reconstruct incident timeline — pull from connector (MVP+)
+
+```
+POST /incidents/reconstruct/pull
+```
+
+Instructs the system to pull events directly from a configured source connector for the given window, then reconstruct and persist the incident timeline. No events are supplied in the request body — the system fetches them via `IEventSourceConnector`.
+
+This endpoint is separate from `POST /incidents/reconstruct` (push) because the two operations have different validation concerns: push validates event fields, pull validates connector configuration.
+
+**Available at MVP+. Not implemented at POC.**
+
+#### Request body
+
+```json
+{
+  "incidentId": "inc-2024-03-15-001",
+  "window": {
+    "start": "2024-03-15T14:00:00Z",
+    "end":   "2024-03-15T14:25:00Z"
+  },
+  "connector": {
+    "type": "mongodb",
+    "collection": "app-logs"
+  },
+  "services": ["payment-api", "order-processor"],
+  "discoveredBy": "dan@company.com",
+  "severity": "high",
+  "notes": "Triggered after deploy alert from CI pipeline."
+}
+```
+
+#### Request fields
+
+| Field | Type | Required | Notes |
+|-------|------|----------|-------|
+| `incidentId` | string | ❌ | If provided, updates existing record. If omitted, creates new. |
+| `window.start` | string (ISO 8601 UTC) | ✅ | Inclusive |
+| `window.end` | string (ISO 8601 UTC) | ✅ | Inclusive |
+| `connector.type` | enum | ✅ | `mongodb` at MVP. Additional connector types added in future scaling stages. |
+| `connector.collection` | string | ❌ | Target collection name. Defaults to configured default collection if omitted. |
+| `services` | string[] | ❌ | Filter pulled events to these services only. If omitted, all services in window are included. |
+| `discoveredBy` | string | ❌ | Metadata |
+| `severity` | string | ❌ | Metadata |
+| `notes` | string | ❌ | Metadata |
+
+#### Response
+
+Same response shape as `POST /incidents/reconstruct`. The caller cannot distinguish whether events were pushed or pulled — the reconstructed timeline is identical in structure regardless of ingestion mode.
+
+#### Error responses
+
+| Status | Condition |
+|--------|-----------|
+| `400` | Missing window, unparseable timestamps, end before start, unknown connector type |
+| `404` | `incidentId` provided but not found |
+| `502` | Connector source unreachable |
+| `504` | Connector pull timed out |
+
+---
+
+## Notes for implementation
+
+- All timestamps in responses are UTC ISO 8601.
+- Events within 500ms of each other should be treated as potentially concurrent — ordering within that threshold is not guaranteed to be meaningful.
+- The `anomaly` field on ingested events is optional and for seed/test use only. The ingestion DTO must never require it.
+- The `ai` field is always present in the reconstruct response at POC — always `null`. This keeps the response shape stable when the AI layer is added at MVP.
+- The `timeline` array in all responses is assembled at request time by querying the events collection. It is never stored on the incident document. The incident document stores metadata and cached counts only.
+- Events never carry an `incidentId` field. The relationship between an event and an incident is the reconstruction window query — established at read time, not at ingestion time.
+- `GET /incidents/{id}` and `POST /incidents/reconstruct` return the same response shape. This is intentional — clients can re-display a stored incident without calling reconstruct again.
+- `POST /incidents/reconstruct` (push) and `POST /incidents/reconstruct/pull` return the same response shape. The caller cannot distinguish ingestion mode from the response.
+- The `connector.type` field on the pull endpoint maps directly to an `IEventSourceConnector` implementation resolved at runtime. Adding a new connector type requires no endpoint changes.

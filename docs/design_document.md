@@ -1,0 +1,567 @@
+# Incident Timeline System — Design Document
+
+> Single consolidated reference. Covers all architectural decisions, schemas,
+> API contract, and build stages agreed before POC implementation began.
+> Generated from design session. Update dev_notes.md for ongoing decisions.
+
+---
+
+## 1. Problem and purpose
+
+During a production incident, DevOps engineers waste significant time manually
+stitching together logs from disparate systems to understand what happened and
+in what order. This is the default experience for small-to-mid .NET teams
+without a mature observability stack.
+
+The system solves one problem: reconstruct a clear, chronological incident
+story from scattered signals — replacing manual multi-system log-hunting with
+a single auditable timeline.
+
+**Core metric:** Time to Root Cause (TTRC).
+
+**Target audience:** Small-to-mid .NET engineering teams managing production
+environments without full APM platforms, using Azure Service Bus, RabbitMQ,
+or NServiceBus as queue infrastructure.
+
+---
+
+## 2. Architecture overview
+
+```
+Data Sources
+  ├── Logs (push / pull)
+  ├── Deployment signals (push / pull)
+  └── Queue depth metrics (MVP+ / pull)
+          │
+          ▼
+.NET Backend Pipeline
+  ├── Ingestion          — batch POST (push) or IEventSourceConnector (pull)
+  ├── Normalization      — UTC, tagging, deduplication at ingestion only
+  └── Reconstruction     — sort by window, assemble timeline at query time
+          │
+          ├──▶ events collection (MongoDB) — immutable, never tagged with incidentId
+          └──▶ incidents collection (MongoDB) — mutable, stores metadata + counts only
+                    │
+                    ▼
+             REST API response
+             (timeline assembled at query time from events collection)
+                    │
+                    ▼  (MVP+)
+          ┌─────────────────────────┐
+          │  AI Layer               │  ← presentation only, never reconstruction
+          │  ISanitizationService → │
+          │  IIncidentAIService     │
+          │  LLM API (Anthropic)    │
+          └─────────────────────────┘
+```
+
+**Hard boundary:** the deterministic pipeline (ingestion → normalization →
+reconstruction) is fully rule-based and auditable. Given the same inputs it
+always produces the same output. The AI layer sits on top as a presentation
+and acceleration layer only — it never participates in reconstruction.
+
+Post-incident reviews require reproducible evidence. The reconstructed
+timeline is always that evidence. AI-generated conclusions are clearly marked
+in the API response and can be ignored entirely.
+
+---
+
+## 3. Locked technology decisions
+
+| Decision | Choice | Rationale |
+|----------|--------|-----------|
+| Backend | ASP.NET Core (C# / .NET 10) | Primary stack |
+| Operational DB | MongoDB Community (Docker) | Free, self-hosted, document model fits event storage |
+| Vector DB | Qdrant (Docker) | Free, self-hosted — Scaling Phase 1 |
+| AI provider | Anthropic SDK behind `IIncidentAIService` | Dev velocity, large context window, swappable |
+| Deployment | Docker / docker-compose | Self-hosted, no vendor lock-in |
+| Auth | API key (`X-Api-Key`) at MVP | YAGNI on JWT until multi-user needed |
+| Frontend | React — Scaling Phase 1 | More marketable than Blazor |
+| LLM call location | .NET at POC/MVP | Extract to Python microservice at Scaling Phase 2 |
+| Ingestion — POC | Push only (HTTP batch POST) | Keeps POC scope contained |
+| Ingestion — MVP | Push + pull via `IEventSourceConnector` | Pull connector abstracts source |
+| Pull connector — first | MongoDB | Already in stack, natural first connector |
+| Reconstruct endpoints | Two separate — push and pull | Different validation concerns |
+| Unit testing | xUnit, parallel `*.Tests` project per component | Non-negotiable, no exceptions |
+| POC sources | Logs + Deployment | Most common incident trigger pair |
+| MVP sources | + Queue depth metrics | Completes deploy → queue → downstream triangle |
+| Timeline storage | Never embedded in incident document | Avoids 16MB document limit; assembled at query time |
+| Event-to-incident relationship | Re-query by window at read time | Events are immutable; window is mutable; no stale tags |
+| Deduplication ownership | Ingestion only — exact match at write time | Normalization owns no dedup logic |
+
+---
+
+## 4. Key interfaces
+
+### IIncidentAIService
+Abstracts the LLM provider. Anthropic SDK at POC/MVP. Swapping to OpenAI or
+Azure OpenAI is a single class change — no architectural impact.
+
+### IEventSourceConnector
+Abstracts pull ingestion sources. Exposes:
+```csharp
+Task<IEnumerable<Event>> PullEventsAsync(TimeWindow window, string[]? services);
+```
+First implementation: MongoDB connector. Configuration (connection string,
+database, collection) from environment config — never hardcoded. Adding new
+connector types (Azure Blob, RabbitMQ) requires no pipeline changes.
+
+### ISanitizationService
+A domain service — NOT ASP.NET Core HTTP middleware. Called explicitly in the
+reconstruction pipeline immediately before `IIncidentAIService.AnalyzeAsync`.
+Operates on typed objects: `ReconstructedTimeline` in, `SanitizedTimeline` out.
+The type distinction makes it impossible to accidentally pass an unsanitized
+timeline to the LLM — the compiler enforces the sanitization step.
+
+Call sequence at MVP:
+```
+ReconstructedTimeline timeline = _reconstructionService.Reconstruct(window);
+SanitizedTimeline sanitized    = _sanitizationService.Sanitize(timeline);
+AIResult ai                    = await _aiService.AnalyzeAsync(sanitized, ct);
+```
+
+At POC: passive stub — logs what it would strip, no real scrubbing. Registered
+via DI so the interface and call site are real from day one. At MVP: replaced
+with full PII scrubbing implementation — no call-site changes needed.
+Positioned as a product feature — enterprise customers require data residency
+guarantees.
+
+---
+
+## 5. Event schema
+
+| Field | Type | Required | Notes |
+|-------|------|----------|-------|
+| `timestamp` | string (ISO 8601) | ✅ | Any timezone — normalized to UTC by pipeline |
+| `source` | enum | ✅ | `logs`, `deployment` at POC. `queue` added at MVP. Validated in code only — not a MongoDB schema enum. |
+| `service` | string | ✅ | e.g. `payment-api`, `order-processor` |
+| `type` | string | ✅ | `info`, `warn`, `error` for logs; `deploy_start`, `deploy_complete` for deployment |
+| `message` | string | ✅ | Human-readable event summary. See warning below. |
+| `anomaly` | bool | ❌ | **Seed/test use only.** Never required at ingestion. System-assigned at Scaling Phase 1. |
+
+**`anomaly` contract rule:** no production caller knows which events are
+anomalous at ingestion time — that is what the system surfaces. The ingestion
+DTO must treat `anomaly` as optional and ignore it if absent. System-assigned
+anomaly flagging belongs on the normalized event record written by the
+pipeline, not on the ingestion DTO.
+
+**`message` field rule:** `message` must be a human-readable summary only —
+not a raw stack trace or extended error dump. The `message` field is part of
+the deduplication index; very long values risk exceeding MongoDB's 1024-byte
+index field limit and can cause false duplicate matches. If extended detail
+(stack traces, raw payloads) is needed, store it in a separate optional
+`detail` field — not in `message`.
+
+**`incidentId` — does not exist on event documents:** events are never tagged
+with an incident. The relationship between an event and an incident is
+established at query time by the reconstruction window. Events are immutable
+once ingested.
+
+---
+
+## 6. Storage collections
+
+### events
+- Immutable once written — raw ingested events preserved as evidence
+- Never modified by reconstruction — no `incidentId` field, no back-writes
+- Indexes:
+  - `{ timestamp: 1, service: 1 }` — reconstruction window queries
+  - `{ timestamp: 1, source: 1, service: 1, message: 1 }` unique — deduplication at ingestion
+- Events within 500ms of each other flagged as potentially concurrent (NTP
+  clock skew across distributed services)
+
+### incidents
+- Keyed on `incidentId` — stable primary key fully decoupled from the window
+- The window is a mutable field — engineers refine windows during investigation
+- **Does NOT store a timeline array.** The timeline is assembled at query time
+  by re-querying the events collection using the incident's stored window and
+  services filter.
+- Stores: `incidentId`, `window`, `services`, `eventCount`, `anomalyCount`,
+  `discoveredBy`, `severity`, `notes`, `createdAt`, `updatedAt`, `ai` (null at POC)
+- `eventCount` and `anomalyCount` are computed at reconstruction time and
+  cached on the incident document — no re-count needed on every read
+- `createdAt` + `updatedAt` track reconstruction history
+
+**Key design decision — incident identity:** the time window is not a stable
+identity for an incident. An engineer will widen or shift the window as they
+investigate — that is the same incident, not a new one. Providing an existing
+`incidentId` on a reconstruct call updates the record rather than creating a
+new one. Reconstruction and persistence are one atomic operation — splitting
+them creates a race condition where a stale record could be saved.
+
+**Key design decision — event-to-incident relationship:** `GET /incidents/{id}/events`
+works by loading the incident document, reading its current `window` and
+`services`, and querying the events collection with those parameters. It does
+not use a stored timeline. It always reflects the current window, even after
+a window update.
+
+---
+
+## 7. Deduplication
+
+Deduplication is owned entirely by ingestion. Normalization owns no dedup logic.
+
+**Ingestion dedup — exact match at write time:**
+Before persisting an event, ingestion checks for an identical existing event.
+The dedup key is `timestamp + source + service + message`, enforced via a
+MongoDB unique compound index. Duplicate events are dropped and counted in
+the `duplicatesDropped` field of the ingest response.
+
+**Why this is sufficient:** the dedup key covers the realistic duplicate
+scenarios — log shipper retries on network failure, CI pipeline re-triggers,
+multiple shippers tailing the same file, manual re-ingestion of the seed
+dataset. Near-duplicates that differ in content are valid distinct events and
+are kept.
+
+**What normalization does not do:** normalization does not deduplicate. It
+normalizes — UTC conversion, source/type tagging, validation. If two events
+pass the ingestion dedup check, both are valid records.
+
+---
+
+## 8. API contract
+
+### Base URL
+```
+http://localhost:5000
+```
+
+### Endpoints summary
+
+| Method | Path | Purpose | Stage |
+|--------|------|---------|-------|
+| `POST` | `/events/ingest` | Push batch of events | POC |
+| `POST` | `/incidents/reconstruct` | Reconstruct from pushed events | POC |
+| `GET` | `/incidents/{id}` | Retrieve stored incident | POC |
+| `GET` | `/incidents/{id}/events` | Full event detail with filters | POC |
+| `POST` | `/incidents/reconstruct/pull` | Reconstruct via pull connector | MVP+ |
+
+---
+
+### POST /events/ingest
+
+```json
+// Request
+{
+  "events": [
+    {
+      "timestamp": "2024-03-15T14:03:00Z",
+      "source": "deployment",
+      "service": "payment-api",
+      "type": "deploy_start",
+      "message": "Deployment started: payment-api v2.4.1.",
+      "anomaly": false          // optional, seed/test only
+    }
+  ]
+}
+
+// Response 200
+{
+  "ingested": 1,
+  "duplicatesDropped": 0
+}
+```
+
+---
+
+### POST /incidents/reconstruct
+
+```json
+// Request
+{
+  "incidentId": "inc-001",          // optional — omit to create new
+  "window": {
+    "start": "2024-03-15T14:00:00Z",
+    "end":   "2024-03-15T14:25:00Z"
+  },
+  "services": ["payment-api"],      // optional — all services if omitted
+  "discoveredBy": "dan@company.com",
+  "severity": "high",
+  "notes": "Free text."
+}
+
+// Response 200
+{
+  "incidentId": "inc-001",
+  "window": { "start": "...", "end": "..." },
+  "services": ["payment-api"],
+  "eventCount": 18,
+  "anomalyCount": 9,
+  "discoveredBy": "dan@company.com",
+  "severity": "high",
+  "notes": "Free text.",
+  "createdAt": "2024-03-15T14:32:00Z",
+  "updatedAt": "2024-03-15T14:32:00Z",
+  "timeline": [
+    {
+      "timestamp": "2024-03-15T14:03:00Z",
+      "source": "deployment",
+      "service": "payment-api",
+      "type": "deploy_start",
+      "message": "Deployment started: payment-api v2.4.1.",
+      "anomaly": false
+    }
+  ],
+  "ai": null                        // always null at POC
+}
+```
+
+**Reconstruct behaviour:**
+- No `incidentId` → creates new record, returns generated ID
+- `incidentId` provided → updates existing record, returns same ID
+- Reconstruction and persistence are atomic
+- The `timeline` array in the response is assembled at request time from the
+  events collection — it is never stored on the incident document
+
+---
+
+### GET /incidents/{incidentId}
+
+Returns the full stored incident record with timeline assembled at query time.
+Same response shape as `POST /incidents/reconstruct`. No re-reconstruction —
+returns stored metadata with timeline assembled fresh from the events collection.
+
+---
+
+### GET /incidents/{incidentId}/events
+
+Returns full event objects. Loads the incident document, reads its current
+`window` and `services`, queries the events collection with those parameters
+plus any additional query filters. Always reflects the current window.
+
+Supports query parameter filters:
+
+| Parameter | Type | Example |
+|-----------|------|---------|
+| `type` | string | `?type=error` |
+| `anomaly` | bool | `?anomaly=true` |
+| Combined | — | `?type=error&anomaly=true` |
+
+```json
+// Response 200
+{
+  "incidentId": "inc-001",
+  "filters": { "type": "error", "anomaly": true },
+  "eventCount": 9,
+  "events": [
+    {
+      "id": "evt-001",
+      "timestamp": "2024-03-15T14:03:22Z",
+      "source": "logs",
+      "service": "payment-api",
+      "type": "error",
+      "message": "QueueDepth exceeded threshold: 847.",
+      "anomaly": true,
+      "ingestedAt": "2024-03-15T14:30:00Z",
+      "normalizedAt": "2024-03-15T14:30:01Z"
+    }
+  ]
+}
+```
+
+---
+
+### POST /incidents/reconstruct/pull (MVP+)
+
+```json
+// Request
+{
+  "incidentId": "inc-001",          // optional
+  "window": {
+    "start": "2024-03-15T14:00:00Z",
+    "end":   "2024-03-15T14:25:00Z"
+  },
+  "connector": {
+    "type": "mongodb",              // first implementation
+    "collection": "app-logs"        // optional, defaults to configured default
+  },
+  "services": ["payment-api"],
+  "discoveredBy": "dan@company.com",
+  "severity": "high"
+}
+```
+
+Response shape is identical to `POST /incidents/reconstruct`. The caller
+cannot distinguish push from pull in the response — the timeline is the same
+structure regardless of ingestion mode.
+
+Error responses include `502` (connector unreachable) and `504` (connector
+pull timed out) in addition to standard `400`/`404`.
+
+---
+
+### AI response fields (MVP+)
+
+```json
+"ai": {
+  "mode": "confident",
+  "summary": "A deployment of payment-api at 14:03 triggered a queue depth spike...",
+  "rootCauseHypotheses": [
+    {
+      "rank": 1,
+      "confidence": "high",
+      "description": "Deployment v2.4.1 introduced a connection pool misconfiguration.",
+      "triggerEvent": {
+        "timestamp": "2024-03-15T14:03:00Z",
+        "service": "payment-api",
+        "type": "deploy_start"
+      }
+    }
+  ]
+}
+```
+
+---
+
+## 9. AI layer design (MVP+)
+
+The LLM receives a clean, sanitized, chronologically ordered timeline — not
+raw logs. Sanitization is performed by `ISanitizationService` (a domain
+service, not HTTP middleware) immediately before the LLM call. It is
+responsible for: event summarization, root cause hypothesis generation
+(ranked, framed as suggestions not conclusions), signal clustering, and
+anomaly flagging.
+
+### Dual-mode runtime behaviour
+
+| Mode | Trigger (all conditions required) | Behaviour |
+|------|----------------------------------|-----------|
+| **Confident** | 1+ deployment event; 15+ events; 2+ sources; within 30-min correlation window | Root cause hypothesis with explicit reasoning |
+| **Humble** | Any condition fails | States what is missing; surfaces most anomalous event; never guesses |
+
+All thresholds are configurable via environment/config. Humble mode is as
+important as confident mode — a system that always produces an answer
+regardless of signal quality creates false confidence at exactly the wrong
+moment.
+
+---
+
+## 10. Testing rules
+
+Every component gets a parallel unit test project. No exceptions — this
+applies to POC, MVP, Scaling, and all future components.
+
+**Naming:** `IncidentTimeline.Ingestion` → `IncidentTimeline.Ingestion.Tests`
+
+**Rules:**
+- Unit tests: no database dependency — mock via interfaces
+- Integration tests: real MongoDB instance via docker-compose
+- Tests are written alongside the feature, never after
+- No component implementation is generated without its test project
+
+**Framework:** xUnit
+
+**Key test cases per component:**
+- Ingestion: valid event accepted; required fields enforced; `anomaly` optional
+  and ignored if absent; duplicate event dropped and counted in `duplicatesDropped`;
+  second ingest of seed dataset returns `duplicatesDropped: 32, ingested: 0`
+- Normalization: UTC conversion correct; tagging applied; no dedup logic present
+- Reconstruction: chronological order correct; window filter correct;
+  multi-service results correctly interleaved
+- Incident record: new record on no `incidentId`; existing record updated when
+  `incidentId` provided; window is mutable on update
+- Incident record (window update): after a window update, `GET /incidents/{id}/events`
+  returns events matching the NEW window, not the original window — key
+  correctness invariant for the re-query-by-window model
+
+---
+
+## 11. Build stages
+
+### POC — 2 weeks
+Goal: prove the ingestion → normalization → reconstruction → REST API pipeline end-to-end.
+
+| # | Feature | Days |
+|---|---------|------|
+| 1 | Project scaffold — ASP.NET Core, MongoDB driver, docker-compose | 0.5 |
+| 2 | Ingestion endpoint — batch POST, push only, seed dataset | 1 |
+| 3 | Normalization pipeline — UTC, tagging | 1.5 |
+| 4 | Reconstruction — query by window, sort, assemble timeline at query time | 1.5 |
+| 5 | Incident story endpoint — GET structured timeline JSON | 1 |
+| 6 | ISanitizationService stub — passive, logs what it would strip | 0.5 |
+| — | Buffer | 2 |
+| — | **Total** | **8 + 2 = 10 days** |
+
+Success criterion: POST a batch of mixed events, GET back a clean ordered
+timeline JSON. No AI, no frontend, no auth.
+
+### MVP — 2 weeks
+Goal: production-ready and genuinely useful.
+
+| # | Feature | Days |
+|---|---------|------|
+| 7 | Queue depth as third source | 1.5 |
+| 8 | `IEventSourceConnector` interface + MongoDB pull connector | 1.5 |
+| 9 | `ISanitizationService` — full PII scrubbing | 1.5 |
+| 10 | LLM integration — Anthropic SDK, `IIncidentAIService` | 2 |
+| 11 | Dual-mode AI behaviour — configurable signal quality evaluation | 1.5 |
+| 12 | API response schema — deterministic/AI field separation, `mode` field | 1 |
+| 13 | API key authentication — `X-Api-Key` header | 0.5 |
+| — | Buffer | 2 |
+| — | **Total** | **9.5 + 2 ≈ 10 days** |
+
+### Scaling Phase 1 — 2 weeks
+
+| # | Feature | Days |
+|---|---------|------|
+| 14 | Qdrant container — docker-compose, embedding schema, .NET client | 1 |
+| 15 | Embedding pipeline — generate + store vector embeddings | 2 |
+| 16 | RAG integration — retrieve similar incidents, inject into LLM prompt | 2 |
+| 17 | Rule-based anomaly detection — statistical flagging, configurable thresholds | 1.5 |
+| 18 | React dashboard — read-only incident viewer, deterministic/AI separation | 1.5 |
+| — | Buffer | 2 |
+| — | **Total** | **8 + 2 = 10 days** |
+
+### Scaling Phase 2+
+- Python microservice extraction (RAG + embedding logic)
+- Fine-tuned model option
+- Azure deployment (Container Apps or AKS)
+- JWT authentication when multi-user access required
+
+---
+
+## 12. Seed dataset
+
+File: `seed/seed_events.json`
+32 events · 2 services · 2 sources · 13 anomalies
+
+Scenario narrative:
+- `14:00–14:02` — baseline noise, both services healthy
+- `14:03:00` — `deploy_start` payment-api v2.4.1 ← root cause
+- `14:03:22` — queue depth spike (847, expected <50) ← first anomaly, 22s after deploy
+- `14:03:45` — `deploy_complete` (45s duration)
+- `14:03:51–14:06` — cascading failure: pool exhaustion → timeouts → circuit breaker open
+- `14:07–14:09` — downstream: order-processor SLA breaches
+- `14:10–14:15` — circuit breaker probes, eventual recovery
+- `14:15–14:20` — backlog draining, normal operation resumed
+
+The `anomaly` field in the seed is pre-marked for test assertions only.
+In production ingestion it is optional and ignored if absent.
+
+---
+
+## 13. Project structure
+
+```
+/
+├── src/
+│   ├── IncidentTimeline.Api/
+│   ├── IncidentTimeline.Ingestion/
+│   ├── IncidentTimeline.Normalization/
+│   └── IncidentTimeline.Reconstruction/
+├── tests/
+│   ├── IncidentTimeline.Ingestion.Tests/
+│   ├── IncidentTimeline.Normalization.Tests/
+│   └── IncidentTimeline.Reconstruction.Tests/
+├── seed/
+│   └── seed_events.json
+├── docs/
+│   ├── architecture.html
+│   ├── architecture.md
+│   ├── dev_notes.md
+│   ├── product_brief.md
+│   └── api-spec.md
+├── CLAUDE.md
+├── docker-compose.yml
+└── README.md
+```

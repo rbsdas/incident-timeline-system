@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="10.0.8" />
+    <PackageReference Include="MongoDB.Driver" Version="3.8.1" />
+    <PackageReference Include="Swashbuckle.AspNetCore" Version="10.1.7" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\IncidentTimeline.Core\IncidentTimeline.Core.csproj" />
+    <ProjectReference Include="..\IncidentTimeline.Ingestion\IncidentTimeline.Ingestion.csproj" />
+    <ProjectReference Include="..\IncidentTimeline.Normalization\IncidentTimeline.Normalization.csproj" />
+    <ProjectReference Include="..\IncidentTimeline.Reconstruction\IncidentTimeline.Reconstruction.csproj" />
+  </ItemGroup>
+
+</Project>

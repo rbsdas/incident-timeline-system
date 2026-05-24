@@ -1,0 +1,458 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Incident Timeline System — Architecture</title>
+<style>
+  :root {
+    --bg: #f9f8f6;
+    --bg2: #ffffff;
+    --bg3: #f1efe8;
+    --text: #2c2c2a;
+    --text2: #5f5e5a;
+    --text3: #888780;
+    --border: rgba(44,44,42,0.12);
+    --border2: rgba(44,44,42,0.22);
+    --purple-fill: #EEEDFE;
+    --purple-stroke: #534AB7;
+    --purple-text: #3C3489;
+    --teal-fill: #E1F5EE;
+    --teal-stroke: #0F6E56;
+    --teal-text: #085041;
+    --amber-fill: #FAEEDA;
+    --amber-stroke: #854F0B;
+    --amber-text: #633806;
+    --blue-fill: #E6F1FB;
+    --blue-stroke: #185FA5;
+    --blue-text: #0C447C;
+    --coral-fill: #FAECE7;
+    --coral-stroke: #993C1D;
+    --coral-text: #712B13;
+    --gray-fill: #F1EFE8;
+    --gray-stroke: #5F5E5A;
+    --gray-text: #444441;
+    --arr: #888780;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #1c1c1a;
+      --bg2: #242422;
+      --bg3: #2c2c2a;
+      --text: #e8e6de;
+      --text2: #b4b2a9;
+      --text3: #888780;
+      --border: rgba(232,230,222,0.1);
+      --border2: rgba(232,230,222,0.2);
+      --purple-fill: #26215C;
+      --purple-stroke: #AFA9EC;
+      --purple-text: #CECBF6;
+      --teal-fill: #04342C;
+      --teal-stroke: #5DCAA5;
+      --teal-text: #9FE1CB;
+      --amber-fill: #412402;
+      --amber-stroke: #EF9F27;
+      --amber-text: #FAC775;
+      --blue-fill: #042C53;
+      --blue-stroke: #85B7EB;
+      --blue-text: #B5D4F4;
+      --coral-fill: #4A1B0C;
+      --coral-stroke: #F0997B;
+      --coral-text: #F5C4B3;
+      --gray-fill: #2C2C2A;
+      --gray-stroke: #B4B2A9;
+      --gray-text: #D3D1C7;
+      --arr: #888780;
+    }
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: 'Georgia', 'Times New Roman', serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.7;
+    font-size: 15px;
+  }
+  header {
+    padding: 48px 60px 32px;
+    border-bottom: 1px solid var(--border);
+  }
+  header h1 {
+    font-size: 26px;
+    font-weight: 400;
+    letter-spacing: -0.3px;
+    color: var(--text);
+    margin-bottom: 6px;
+  }
+  header p {
+    font-size: 14px;
+    color: var(--text3);
+    font-family: 'Courier New', monospace;
+  }
+  .layout {
+    display: grid;
+    grid-template-columns: 420px 1fr;
+    min-height: calc(100vh - 120px);
+  }
+  .diagram-pane {
+    padding: 40px 32px 40px 60px;
+    border-right: 1px solid var(--border);
+    position: sticky;
+    top: 0;
+    height: 100vh;
+    overflow-y: auto;
+  }
+  .notes-pane {
+    padding: 40px 60px 60px 48px;
+    overflow-y: auto;
+  }
+  .diagram-pane h2, .notes-pane h2 {
+    font-size: 11px;
+    font-weight: 400;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--text3);
+    font-family: 'Courier New', monospace;
+    margin-bottom: 20px;
+  }
+  section {
+    margin-bottom: 40px;
+  }
+  section h3 {
+    font-size: 16px;
+    font-weight: 400;
+    color: var(--text);
+    margin-bottom: 10px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--border);
+  }
+  section p {
+    color: var(--text2);
+    margin-bottom: 12px;
+    font-size: 14px;
+  }
+  section p:last-child { margin-bottom: 0; }
+  .tag {
+    display: inline-block;
+    font-family: 'Courier New', monospace;
+    font-size: 11px;
+    padding: 2px 7px;
+    border-radius: 4px;
+    margin: 0 2px;
+    border: 1px solid;
+  }
+  .tag.purple { background: var(--purple-fill); color: var(--purple-text); border-color: var(--purple-stroke); }
+  .tag.teal   { background: var(--teal-fill);   color: var(--teal-text);   border-color: var(--teal-stroke); }
+  .tag.amber  { background: var(--amber-fill);  color: var(--amber-text);  border-color: var(--amber-stroke); }
+  .tag.blue   { background: var(--blue-fill);   color: var(--blue-text);   border-color: var(--blue-stroke); }
+  .tag.coral  { background: var(--coral-fill);  color: var(--coral-text);  border-color: var(--coral-stroke); }
+  .tag.gray   { background: var(--gray-fill);   color: var(--gray-text);   border-color: var(--gray-stroke); }
+  .callout {
+    background: var(--bg3);
+    border-left: 3px solid var(--border2);
+    padding: 12px 16px;
+    border-radius: 0 6px 6px 0;
+    margin: 12px 0;
+    font-size: 13px;
+    color: var(--text2);
+  }
+  .callout strong { color: var(--text); font-weight: 500; font-family: 'Courier New', monospace; font-size: 12px; }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+    margin: 12px 0;
+  }
+  th {
+    text-align: left;
+    padding: 6px 10px;
+    border-bottom: 1px solid var(--border2);
+    color: var(--text3);
+    font-weight: 400;
+    font-family: 'Courier New', monospace;
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+  td {
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--border);
+    color: var(--text2);
+    vertical-align: top;
+  }
+  tr:last-child td { border-bottom: none; }
+  code {
+    font-family: 'Courier New', monospace;
+    font-size: 12px;
+    background: var(--bg3);
+    padding: 1px 5px;
+    border-radius: 3px;
+    color: var(--text);
+  }
+
+  /* ── SVG DIAGRAM ── */
+  .diagram-wrap svg text { font-family: 'Courier New', monospace; }
+  .t  { font-size: 12px; fill: var(--text);  }
+  .ts { font-size: 11px; fill: var(--text2); }
+  .th { font-size: 12px; fill: var(--text);  font-weight: 500; }
+
+  .b-teal   { fill: var(--teal-fill);   stroke: var(--teal-stroke); }
+  .b-purple { fill: var(--purple-fill); stroke: var(--purple-stroke); }
+  .b-amber  { fill: var(--amber-fill);  stroke: var(--amber-stroke); }
+  .b-blue   { fill: var(--blue-fill);   stroke: var(--blue-stroke); }
+  .b-coral  { fill: var(--coral-fill);  stroke: var(--coral-stroke); }
+  .b-gray   { fill: var(--gray-fill);   stroke: var(--gray-stroke); }
+
+  .t-teal   { fill: var(--teal-text);   }
+  .t-purple { fill: var(--purple-text); }
+  .t-amber  { fill: var(--amber-text);  }
+  .t-blue   { fill: var(--blue-text);   }
+  .t-coral  { fill: var(--coral-text);  }
+  .t-gray   { fill: var(--gray-text);   }
+
+  .arr-line { stroke: var(--arr); stroke-width: 1; fill: none; }
+  .arr-dash { stroke: var(--arr); stroke-width: 1; fill: none; stroke-dasharray: 5 3; opacity: 0.55; }
+  .section-label { font-size: 10px; fill: var(--text3); font-family: 'Courier New', monospace; letter-spacing: 0.06em; text-transform: uppercase; }
+
+  @media (max-width: 860px) {
+    .layout { grid-template-columns: 1fr; }
+    .diagram-pane { position: static; height: auto; border-right: none; border-bottom: 1px solid var(--border); padding: 32px 24px; }
+    .notes-pane { padding: 32px 24px; }
+    header { padding: 32px 24px 24px; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Incident Timeline System</h1>
+  <p>Architecture reference — v1.0 · POC stage</p>
+</header>
+
+<div class="layout">
+
+  <!-- ── DIAGRAM PANE ── -->
+  <div class="diagram-pane">
+    <h2>System diagram</h2>
+    <div class="diagram-wrap">
+      <svg width="100%" viewBox="0 0 340 720" role="img">
+        <title>Incident Timeline System architecture</title>
+        <desc>Data sources feed into the .NET backend ingestion, normalization, and reconstruction pipeline. Results are stored in MongoDB events and incidents collections and exposed via REST API. The AI layer sits below as a future MVP+ addition.</desc>
+        <defs>
+          <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+            <path d="M2 1L8 5L2 9" fill="none" stroke="context-stroke" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+          </marker>
+        </defs>
+
+        <!-- Section labels -->
+        <text class="section-label" x="20" y="22">Data sources</text>
+        <text class="section-label" x="20" y="192">Pipeline</text>
+        <text class="section-label" x="20" y="432">Storage</text>
+        <text class="section-label" x="20" y="520">REST API</text>
+        <text class="section-label" x="20" y="608">AI layer — MVP+</text>
+
+        <!-- AI container (dashed) -->
+        <rect x="14" y="616" width="312" height="90" rx="8" fill="none" stroke="var(--amber-stroke)" stroke-width="1" stroke-dasharray="5 4" opacity="0.6"/>
+
+        <!-- SOURCE: Logs -->
+        <rect class="b-teal" x="20" y="30" width="88" height="48" rx="6" stroke-width="0.5"/>
+        <text class="th t-teal" x="64" y="50" text-anchor="middle" dominant-baseline="central">Logs</text>
+        <text class="ts t-teal" x="64" y="66" text-anchor="middle" dominant-baseline="central">App events</text>
+
+        <!-- SOURCE: Deployment -->
+        <rect class="b-teal" x="126" y="30" width="88" height="48" rx="6" stroke-width="0.5"/>
+        <text class="th t-teal" x="170" y="50" text-anchor="middle" dominant-baseline="central">Deployment</text>
+        <text class="ts t-teal" x="170" y="66" text-anchor="middle" dominant-baseline="central">CI signals</text>
+
+        <!-- SOURCE: Queue (dashed / MVP) -->
+        <rect class="b-gray" x="232" y="30" width="88" height="48" rx="6" stroke-width="0.5" stroke-dasharray="5 3"/>
+        <text class="th t-gray" x="276" y="50" text-anchor="middle" dominant-baseline="central">Queue</text>
+        <text class="ts t-gray" x="276" y="66" text-anchor="middle" dominant-baseline="central">MVP only</text>
+
+        <!-- Arrows: sources → ingestion -->
+        <line x1="64"  y1="78" x2="148" y2="200" class="arr-line" marker-end="url(#arr)"/>
+        <line x1="170" y1="78" x2="170" y2="200" class="arr-line" marker-end="url(#arr)"/>
+        <line x1="276" y1="78" x2="194" y2="200" class="arr-dash" marker-end="url(#arr)"/>
+
+        <!-- PIPELINE: Ingestion -->
+        <rect class="b-purple" x="80" y="200" width="180" height="48" rx="6" stroke-width="0.5"/>
+        <text class="th t-purple" x="170" y="220" text-anchor="middle" dominant-baseline="central">Ingestion</text>
+        <text class="ts t-purple" x="170" y="236" text-anchor="middle" dominant-baseline="central">Batch POST, validation</text>
+
+        <!-- Arrow -->
+        <line x1="170" y1="248" x2="170" y2="276" class="arr-line" marker-end="url(#arr)"/>
+
+        <!-- PIPELINE: Normalization -->
+        <rect class="b-purple" x="80" y="276" width="180" height="48" rx="6" stroke-width="0.5"/>
+        <text class="th t-purple" x="170" y="296" text-anchor="middle" dominant-baseline="central">Normalization</text>
+        <text class="ts t-purple" x="170" y="312" text-anchor="middle" dominant-baseline="central">UTC, tagging, dedup</text>
+
+        <!-- Arrow -->
+        <line x1="170" y1="324" x2="170" y2="352" class="arr-line" marker-end="url(#arr)"/>
+
+        <!-- PIPELINE: Reconstruction -->
+        <rect class="b-purple" x="80" y="352" width="180" height="48" rx="6" stroke-width="0.5"/>
+        <text class="th t-purple" x="170" y="372" text-anchor="middle" dominant-baseline="central">Reconstruction</text>
+        <text class="ts t-purple" x="170" y="388" text-anchor="middle" dominant-baseline="central">Sort by window</text>
+
+        <!-- Sanitization (side, dashed) -->
+        <rect class="b-amber" x="20" y="352" width="52" height="48" rx="6" stroke-width="0.5" stroke-dasharray="4 3"/>
+        <text class="th t-amber" x="46" y="368" text-anchor="middle" dominant-baseline="central" font-size="9">Sanitiz-</text>
+        <text class="th t-amber" x="46" y="382" text-anchor="middle" dominant-baseline="central" font-size="9">ation</text>
+        <text class="ts t-amber" x="46" y="394" text-anchor="middle" dominant-baseline="central">stub</text>
+        <line x1="80" y1="376" x2="74" y2="376" class="arr-dash" marker-end="url(#arr)"/>
+
+        <!-- Arrows: reconstruction → collections -->
+        <line x1="130" y1="400" x2="90"  y2="440" class="arr-line" marker-end="url(#arr)"/>
+        <line x1="210" y1="400" x2="250" y2="440" class="arr-line" marker-end="url(#arr)"/>
+
+        <!-- STORAGE: events -->
+        <rect class="b-blue" x="20" y="440" width="130" height="48" rx="6" stroke-width="0.5"/>
+        <text class="th t-blue" x="85" y="460" text-anchor="middle" dominant-baseline="central">events</text>
+        <text class="ts t-blue" x="85" y="476" text-anchor="middle" dominant-baseline="central">Immutable</text>
+
+        <!-- STORAGE: incidents -->
+        <rect class="b-blue" x="190" y="440" width="130" height="48" rx="6" stroke-width="0.5"/>
+        <text class="th t-blue" x="255" y="460" text-anchor="middle" dominant-baseline="central">incidents</text>
+        <text class="ts t-blue" x="255" y="476" text-anchor="middle" dominant-baseline="central">Mutable metadata</text>
+
+        <!-- Arrows: collections → REST API -->
+        <line x1="85"  y1="488" x2="150" y2="526" class="arr-line" marker-end="url(#arr)"/>
+        <line x1="255" y1="488" x2="192" y2="526" class="arr-line" marker-end="url(#arr)"/>
+
+        <!-- REST API -->
+        <rect class="b-coral" x="80" y="526" width="180" height="40" rx="6" stroke-width="0.5"/>
+        <text class="th t-coral" x="170" y="546" text-anchor="middle" dominant-baseline="central">REST API</text>
+
+        <!-- Arrow: REST → AI (dashed) -->
+        <line x1="170" y1="566" x2="170" y2="630" class="arr-dash" marker-end="url(#arr)"/>
+
+        <!-- AI: IIncidentAIService -->
+        <rect class="b-amber" x="30" y="630" width="128" height="40" rx="6" stroke-width="0.5"/>
+        <text class="th t-amber" x="94" y="646" text-anchor="middle" dominant-baseline="central">IIncidentAI</text>
+        <text class="ts t-amber" x="94" y="662" text-anchor="middle" dominant-baseline="central">Service interface</text>
+
+        <!-- AI: LLM API -->
+        <rect class="b-amber" x="182" y="630" width="128" height="40" rx="6" stroke-width="0.5"/>
+        <text class="th t-amber" x="246" y="646" text-anchor="middle" dominant-baseline="central">LLM API</text>
+        <text class="ts t-amber" x="246" y="662" text-anchor="middle" dominant-baseline="central">Anthropic SDK</text>
+
+        <!-- Arrow between AI boxes -->
+        <line x1="158" y1="650" x2="180" y2="650" class="arr-dash" marker-end="url(#arr)"/>
+
+        <!-- Legend -->
+        <rect class="b-purple" x="20" y="716" width="10" height="10" rx="2" stroke-width="0.5"/>
+        <text class="ts" x="35" y="726">Deterministic</text>
+        <rect class="b-amber" x="120" y="716" width="10" height="10" rx="2" stroke-width="0.5"/>
+        <text class="ts" x="135" y="726">AI / future</text>
+        <rect class="b-gray" x="210" y="716" width="10" height="10" rx="2" stroke-width="0.5" stroke-dasharray="4 3"/>
+        <text class="ts" x="225" y="726">MVP+</text>
+      </svg>
+    </div>
+  </div>
+
+  <!-- ── NOTES PANE ── -->
+  <div class="notes-pane">
+    <h2>Architecture notes</h2>
+
+    <section>
+      <h3>Core principle</h3>
+      <p>There is a hard boundary between the <span class="tag purple">deterministic pipeline</span> and the <span class="tag amber">AI layer</span>. The pipeline — ingestion, normalization, reconstruction — is fully rule-based and produces the same output given the same inputs, every time. The AI layer sits on top as a presentation and acceleration layer only.</p>
+      <p>This boundary exists because post-incident reviews require reproducible evidence. AI-generated conclusions are not acceptable as evidence in a formal review. The reconstructed timeline always is.</p>
+    </section>
+
+    <section>
+      <h3>Ingestion — push and pull modes</h3>
+      <p>The system supports two ingestion modes. Both feed into the same normalization pipeline — the source of events is transparent to everything downstream.</p>
+      <p><strong>Push (POC+)</strong> — the caller POSTs a batch of events directly to <code>POST /events/ingest</code>. Active at POC. Works well for seed data, CI pipeline webhooks, and programmatic ingestion.</p>
+      <p><strong>Pull (MVP+)</strong> — the system fetches events from a configured source via <span class="tag amber">IEventSourceConnector</span>. The caller specifies a connector type and window; the system does the fetching. First implementation: MongoDB connector querying the <span class="tag blue">events</span> collection directly.</p>
+      <div class="callout">
+        <strong>Two separate endpoints:</strong> <code>POST /incidents/reconstruct</code> for push, <code>POST /incidents/reconstruct/pull</code> for pull. Push validates event fields. Pull validates connector configuration. They are different operations with different failure modes — keeping them separate keeps validation clean.
+      </div>
+      <p>Future connector types (Azure Blob Storage, RabbitMQ, flat file) are additive — the <span class="tag amber">IEventSourceConnector</span> interface means no pipeline changes are required to add a new source.</p>
+    </section>
+      <p>Two sources are active at POC: <span class="tag teal">logs</span> (application log events: <code>info</code>, <code>warn</code>, <code>error</code>) and <span class="tag teal">deployment</span> signals (<code>deploy_start</code> and <code>deploy_complete</code> from the CI pipeline). The <code>deploy_start</code> / <code>deploy_complete</code> pair is intentional — it allows deployment duration to be computed as a derived field.</p>
+      <p>Queue depth metrics are added at MVP as the third source, completing the deploy → queue → downstream triangle that characterises the most common class of production incidents.</p>
+    </section>
+
+    <section>
+      <h3>Normalization pipeline</h3>
+      <p>Three operations run in sequence on every ingested event:</p>
+      <p><strong>UTC normalization</strong> — all timestamps are parsed and converted to UTC. Events within a configurable threshold (default 500ms) are flagged as potentially concurrent rather than strictly ordered, to account for NTP clock skew across distributed services.</p>
+      <p><strong>Source and type tagging</strong> — each event is tagged with its source and a normalised type value, allowing the reconstruction layer to reason about events from different systems uniformly.</p>
+      <p><strong>Deduplication</strong> — events with identical <code>timestamp + source + service + message</code> fingerprints are dropped. This handles log shippers delivering the same event twice.</p>
+    </section>
+
+    <section>
+      <h3>Reconstruction and incident identity</h3>
+      <p>Queries the <span class="tag blue">events</span> collection by window and optional service filter, sorts chronologically, assembles the ordered timeline, and persists the result as an <span class="tag blue">incident</span> record.</p>
+      <div class="callout">
+        <strong>Key design decision:</strong> the time window is not a stable identity for an incident. An engineer will often widen or shift the window as they investigate — that is the same incident, not a new one. <code>incidentId</code> is the stable primary key, fully decoupled from the window. Providing an existing <code>incidentId</code> in the reconstruct request updates the record rather than creating a new one. Reconstruction and persistence are one atomic operation.
+      </div>
+    </section>
+
+    <section>
+      <h3>Sanitization middleware</h3>
+      <p>A named component at the boundary between the deterministic pipeline and the AI layer. At POC it is a passive stub — it logs what it would strip but does not scrub. At MVP it implements full PII scrubbing: credentials, user identifiers, internal hostnames, and regulated data fields are stripped before any data leaves the infrastructure.</p>
+      <p>This is a product feature, not just a safeguard. Enterprise customers require data residency guarantees, and a named configurable sanitization component is a selling point.</p>
+    </section>
+
+    <section>
+      <h3>Storage collections</h3>
+      <table>
+        <tr><th>Collection</th><th>Contents</th><th>Key rule</th></tr>
+        <tr>
+          <td><span class="tag blue">events</span></td>
+          <td>Raw ingested events, indexed on <code>timestamp + service</code></td>
+          <td>Immutable once written. The <code>anomaly</code> field is seed/test use only — never a required ingestion field.</td>
+        </tr>
+        <tr>
+          <td><span class="tag blue">incidents</span></td>
+          <td>Reconstructed timelines + metadata (<code>discoveredBy</code>, <code>severity</code>, <code>notes</code>, window)</td>
+          <td>Mutable — window and metadata can be updated. Keyed on <code>incidentId</code>, not window.</td>
+        </tr>
+      </table>
+    </section>
+
+    <section>
+      <h3>AI layer — MVP+</h3>
+      <p>The LLM receives a clean sanitized timeline — not raw logs. It is responsible for four things: event summarization, root cause hypothesis generation (ranked, framed as suggestions not conclusions), signal clustering, and anomaly flagging.</p>
+      <p>The AI layer operates in two runtime modes determined by signal quality:</p>
+      <table>
+        <tr><th>Mode</th><th>Trigger</th><th>Behaviour</th></tr>
+        <tr>
+          <td>Confident</td>
+          <td>1+ deploy event, 15+ events, 2+ sources, within 30min window</td>
+          <td>Produces root cause hypothesis with explicit reasoning</td>
+        </tr>
+        <tr>
+          <td>Humble</td>
+          <td>Any condition fails</td>
+          <td>States what is missing, surfaces most anomalous event — never guesses</td>
+        </tr>
+      </table>
+      <div class="callout">
+        <strong>IIncidentAIService</strong> — the LLM provider is hidden behind a single interface. Swapping Anthropic for OpenAI or Azure OpenAI is a one-class change with no architectural impact.
+      </div>
+      <div class="callout">
+        <strong>IEventSourceConnector</strong> — pull ingestion sources are hidden behind a single interface. MongoDB is the first implementation. Adding a new connector type (Azure Blob, RabbitMQ) requires no pipeline changes.
+      </div>
+    </section>
+
+    <section>
+      <h3>Scaling path</h3>
+      <table>
+        <tr><th>Stage</th><th>Addition</th></tr>
+        <tr><td>Scaling 1</td><td>Qdrant vector store, embedding pipeline, RAG over historical incidents — hypotheses improve over time</td></tr>
+        <tr><td>Scaling 1</td><td>Rule-based anomaly detection — deterministic statistical flagging</td></tr>
+        <tr><td>Scaling 1</td><td>React dashboard — read-only incident viewer</td></tr>
+        <tr><td>Scaling 2</td><td>Python microservice extraction — RAG and embedding logic extracted via HTTP</td></tr>
+        <tr><td>Scaling 2+</td><td>Azure deployment — Container Apps or AKS</td></tr>
+      </table>
+    </section>
+
+  </div>
+</div>
+
+</body>
+</html>

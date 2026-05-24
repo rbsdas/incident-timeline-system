@@ -1,0 +1,258 @@
+[
+  {
+    "timestamp": "2024-03-15T14:00:05Z",
+    "source": "logs",
+    "service": "payment-api",
+    "type": "info",
+    "message": "Application started. Listening on port 5000.",
+    "anomaly": false
+  },
+  {
+    "timestamp": "2024-03-15T14:00:12Z",
+    "source": "logs",
+    "service": "order-processor",
+    "type": "info",
+    "message": "Worker started. Connected to queue. Awaiting messages.",
+    "anomaly": false
+  },
+  {
+    "timestamp": "2024-03-15T14:00:31Z",
+    "source": "logs",
+    "service": "payment-api",
+    "type": "info",
+    "message": "Health check passed. DB connection pool: 8/20 active.",
+    "anomaly": false
+  },
+  {
+    "timestamp": "2024-03-15T14:01:00Z",
+    "source": "logs",
+    "service": "order-processor",
+    "type": "info",
+    "message": "Processed 12 messages in last 60s. Queue depth: 3.",
+    "anomaly": false
+  },
+  {
+    "timestamp": "2024-03-15T14:01:44Z",
+    "source": "logs",
+    "service": "payment-api",
+    "type": "info",
+    "message": "Health check passed. DB connection pool: 9/20 active.",
+    "anomaly": false
+  },
+  {
+    "timestamp": "2024-03-15T14:02:00Z",
+    "source": "logs",
+    "service": "order-processor",
+    "type": "info",
+    "message": "Processed 14 messages in last 60s. Queue depth: 2.",
+    "anomaly": false
+  },
+  {
+    "timestamp": "2024-03-15T14:02:30Z",
+    "source": "logs",
+    "service": "payment-api",
+    "type": "info",
+    "message": "Health check passed. DB connection pool: 8/20 active.",
+    "anomaly": false
+  },
+  {
+    "timestamp": "2024-03-15T14:03:00Z",
+    "source": "deployment",
+    "service": "payment-api",
+    "type": "deploy_start",
+    "message": "Deployment started: payment-api v2.4.1. Triggered by: ci-pipeline. Commit: a3f9d12.",
+    "anomaly": false
+  },
+  {
+    "timestamp": "2024-03-15T14:03:22Z",
+    "source": "logs",
+    "service": "payment-api",
+    "type": "error",
+    "message": "QueueDepth exceeded threshold: 847. Expected: <50. Consumer threads stalled.",
+    "anomaly": true
+  },
+  {
+    "timestamp": "2024-03-15T14:03:45Z",
+    "source": "deployment",
+    "service": "payment-api",
+    "type": "deploy_complete",
+    "message": "Deployment completed: payment-api v2.4.1. Duration: 45s. Status: success.",
+    "anomaly": false
+  },
+  {
+    "timestamp": "2024-03-15T14:03:51Z",
+    "source": "logs",
+    "service": "payment-api",
+    "type": "error",
+    "message": "Connection pool exhausted. All 20/20 connections active. New requests queuing.",
+    "anomaly": true
+  },
+  {
+    "timestamp": "2024-03-15T14:04:05Z",
+    "source": "logs",
+    "service": "payment-api",
+    "type": "error",
+    "message": "Request timeout after 5000ms. Endpoint: POST /payments. Affected requests: 23.",
+    "anomaly": true
+  },
+  {
+    "timestamp": "2024-03-15T14:04:18Z",
+    "source": "logs",
+    "service": "payment-api",
+    "type": "warn",
+    "message": "Retry attempt 1/3 for downstream queue publish. Queue unreachable.",
+    "anomaly": false
+  },
+  {
+    "timestamp": "2024-03-15T14:04:33Z",
+    "source": "logs",
+    "service": "payment-api",
+    "type": "error",
+    "message": "Request timeout after 5000ms. Endpoint: POST /payments. Affected requests: 41.",
+    "anomaly": true
+  },
+  {
+    "timestamp": "2024-03-15T14:04:50Z",
+    "source": "logs",
+    "service": "payment-api",
+    "type": "warn",
+    "message": "Retry attempt 2/3 for downstream queue publish. Queue unreachable.",
+    "anomaly": false
+  },
+  {
+    "timestamp": "2024-03-15T14:05:02Z",
+    "source": "logs",
+    "service": "payment-api",
+    "type": "error",
+    "message": "Retry attempt 3/3 failed. Dropping message. OrderId: ord-88821.",
+    "anomaly": true
+  },
+  {
+    "timestamp": "2024-03-15T14:05:20Z",
+    "source": "logs",
+    "service": "payment-api",
+    "type": "error",
+    "message": "Circuit breaker OPEN. Downstream queue unavailable. Failing fast on new requests.",
+    "anomaly": true
+  },
+  {
+    "timestamp": "2024-03-15T14:05:45Z",
+    "source": "logs",
+    "service": "payment-api",
+    "type": "error",
+    "message": "Request timeout after 5000ms. Endpoint: POST /payments. Affected requests: 89.",
+    "anomaly": true
+  },
+  {
+    "timestamp": "2024-03-15T14:06:10Z",
+    "source": "logs",
+    "service": "payment-api",
+    "type": "warn",
+    "message": "Health check degraded. DB connection pool: 20/20 active. Queue publish: failing.",
+    "anomaly": false
+  },
+  {
+    "timestamp": "2024-03-15T14:07:00Z",
+    "source": "logs",
+    "service": "order-processor",
+    "type": "error",
+    "message": "No messages received in 240s. Queue consumer appears stalled. Last processed: 14:03:00Z.",
+    "anomaly": true
+  },
+  {
+    "timestamp": "2024-03-15T14:07:22Z",
+    "source": "logs",
+    "service": "order-processor",
+    "type": "error",
+    "message": "Order processing SLA breach. 34 orders pending beyond 4-minute threshold.",
+    "anomaly": true
+  },
+  {
+    "timestamp": "2024-03-15T14:07:55Z",
+    "source": "logs",
+    "service": "order-processor",
+    "type": "error",
+    "message": "Failed to acknowledge message. Broker connection timeout after 3000ms.",
+    "anomaly": true
+  },
+  {
+    "timestamp": "2024-03-15T14:08:30Z",
+    "source": "logs",
+    "service": "order-processor",
+    "type": "error",
+    "message": "Order processing SLA breach. 67 orders pending beyond 4-minute threshold.",
+    "anomaly": true
+  },
+  {
+    "timestamp": "2024-03-15T14:09:00Z",
+    "source": "logs",
+    "service": "order-processor",
+    "type": "error",
+    "message": "Order processing SLA breach. 91 orders pending beyond 4-minute threshold.",
+    "anomaly": true
+  },
+  {
+    "timestamp": "2024-03-15T14:10:15Z",
+    "source": "logs",
+    "service": "payment-api",
+    "type": "warn",
+    "message": "Circuit breaker half-open. Sending probe request to downstream queue.",
+    "anomaly": false
+  },
+  {
+    "timestamp": "2024-03-15T14:10:30Z",
+    "source": "logs",
+    "service": "payment-api",
+    "type": "error",
+    "message": "Circuit breaker probe failed. Returning to OPEN state.",
+    "anomaly": false
+  },
+  {
+    "timestamp": "2024-03-15T14:15:00Z",
+    "source": "logs",
+    "service": "payment-api",
+    "type": "warn",
+    "message": "Circuit breaker half-open. Sending probe request to downstream queue.",
+    "anomaly": false
+  },
+  {
+    "timestamp": "2024-03-15T14:15:12Z",
+    "source": "logs",
+    "service": "payment-api",
+    "type": "info",
+    "message": "Circuit breaker CLOSED. Downstream queue responding. Resuming normal operation.",
+    "anomaly": false
+  },
+  {
+    "timestamp": "2024-03-15T14:15:45Z",
+    "source": "logs",
+    "service": "order-processor",
+    "type": "info",
+    "message": "Queue consumer resumed. Processing backlog. Queue depth: 312.",
+    "anomaly": false
+  },
+  {
+    "timestamp": "2024-03-15T14:18:00Z",
+    "source": "logs",
+    "service": "order-processor",
+    "type": "info",
+    "message": "Backlog processing. Queue depth: 147. Throughput recovering.",
+    "anomaly": false
+  },
+  {
+    "timestamp": "2024-03-15T14:20:00Z",
+    "source": "logs",
+    "service": "order-processor",
+    "type": "info",
+    "message": "Queue depth: 12. Normal processing resumed.",
+    "anomaly": false
+  },
+  {
+    "timestamp": "2024-03-15T14:20:30Z",
+    "source": "logs",
+    "service": "payment-api",
+    "type": "info",
+    "message": "Health check passed. DB connection pool: 7/20 active. Queue publish: healthy.",
+    "anomaly": false
+  }
+]

@@ -1,0 +1,947 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Incident Timeline System — Architecture</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Syne:wght@400;600;700;800&display=swap');
+
+  :root {
+    --bg: #0d1117;
+    --surface: #161b22;
+    --surface2: #1c2128;
+    --border: #30363d;
+    --accent: #f78166;
+    --accent2: #79c0ff;
+    --accent3: #56d364;
+    --accent4: #e3b341;
+    --text: #e6edf3;
+    --text-muted: #7d8590;
+    --text-dim: #484f58;
+    --poc: #56d364;
+    --mvp: #79c0ff;
+    --scaling: #e3b341;
+    --ai: #bc8cff;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'Syne', sans-serif;
+    line-height: 1.6;
+    min-height: 100vh;
+  }
+
+  /* ── Header ── */
+  header {
+    border-bottom: 1px solid var(--border);
+    padding: 2rem 3rem;
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 2rem;
+  }
+
+  .header-left h1 {
+    font-size: 1.5rem;
+    font-weight: 800;
+    letter-spacing: -0.02em;
+    color: var(--text);
+  }
+
+  .header-left h1 span { color: var(--accent); }
+
+  .header-left p {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.75rem;
+    color: var(--text-muted);
+    margin-top: 0.35rem;
+  }
+
+  .stage-badges {
+    display: flex;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+    align-items: center;
+    padding-top: 0.2rem;
+  }
+
+  .badge {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.65rem;
+    font-weight: 600;
+    padding: 0.2rem 0.6rem;
+    border-radius: 3px;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+  }
+
+  .badge-poc  { background: rgba(86,211,100,0.15); color: var(--poc);  border: 1px solid rgba(86,211,100,0.3); }
+  .badge-mvp  { background: rgba(121,192,255,0.15); color: var(--mvp); border: 1px solid rgba(121,192,255,0.3); }
+  .badge-s1   { background: rgba(227,179,65,0.15);  color: var(--scaling); border: 1px solid rgba(227,179,65,0.3); }
+  .badge-s2   { background: rgba(188,140,255,0.15); color: var(--ai); border: 1px solid rgba(188,140,255,0.3); }
+
+  /* ── Layout ── */
+  .page { display: grid; grid-template-columns: 260px 1fr; min-height: calc(100vh - 90px); }
+
+  /* ── Sidebar nav ── */
+  nav {
+    border-right: 1px solid var(--border);
+    padding: 2rem 1.5rem;
+    position: sticky;
+    top: 0;
+    height: calc(100vh - 90px);
+    overflow-y: auto;
+  }
+
+  nav .nav-label {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.65rem;
+    font-weight: 600;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--text-dim);
+    margin-bottom: 0.75rem;
+    padding-left: 0.75rem;
+  }
+
+  nav ul { list-style: none; margin-bottom: 2rem; }
+
+  nav ul li a {
+    display: block;
+    padding: 0.45rem 0.75rem;
+    font-size: 0.85rem;
+    color: var(--text-muted);
+    text-decoration: none;
+    border-radius: 4px;
+    border-left: 2px solid transparent;
+    transition: all 0.15s;
+  }
+
+  nav ul li a:hover {
+    color: var(--text);
+    background: var(--surface);
+    border-left-color: var(--accent);
+  }
+
+  nav ul li a.active {
+    color: var(--text);
+    background: var(--surface);
+    border-left-color: var(--accent);
+  }
+
+  /* ── Main content ── */
+  main {
+    padding: 2.5rem 3rem;
+    max-width: 900px;
+  }
+
+  section {
+    margin-bottom: 3.5rem;
+    scroll-margin-top: 2rem;
+  }
+
+  .section-header {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    margin-bottom: 1.5rem;
+    padding-bottom: 0.75rem;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .section-number {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.7rem;
+    color: var(--accent);
+    font-weight: 600;
+  }
+
+  h2 {
+    font-size: 1.2rem;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+  }
+
+  h3 {
+    font-size: 0.95rem;
+    font-weight: 700;
+    color: var(--accent2);
+    margin: 1.75rem 0 0.75rem;
+    font-family: 'JetBrains Mono', monospace;
+  }
+
+  p {
+    font-size: 0.9rem;
+    color: #c9d1d9;
+    margin-bottom: 0.9rem;
+    line-height: 1.7;
+  }
+
+  strong { color: var(--text); }
+
+  code {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.8rem;
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    padding: 0.1rem 0.35rem;
+    border-radius: 3px;
+    color: var(--accent2);
+  }
+
+  /* ── Pipeline diagram ── */
+  .pipeline {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 2rem;
+    margin: 1.5rem 0;
+    position: relative;
+    overflow: hidden;
+  }
+
+  .pipeline::before {
+    content: '';
+    position: absolute;
+    top: 0; left: 0; right: 0;
+    height: 2px;
+    background: linear-gradient(90deg, var(--accent), var(--accent2), var(--accent3));
+  }
+
+  .pipeline-flow {
+    display: flex;
+    align-items: center;
+    gap: 0;
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+
+  .pipeline-node {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.4rem;
+  }
+
+  .pipeline-box {
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 0.6rem 1rem;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.75rem;
+    font-weight: 600;
+    white-space: nowrap;
+    position: relative;
+    transition: border-color 0.2s;
+    cursor: default;
+  }
+
+  .pipeline-box:hover { border-color: var(--accent2); }
+
+  .pipeline-box.source  { border-color: rgba(86,211,100,0.4);  color: var(--poc); }
+  .pipeline-box.ingest  { border-color: rgba(121,192,255,0.4); color: var(--mvp); }
+  .pipeline-box.normal  { border-color: rgba(121,192,255,0.4); color: var(--mvp); }
+  .pipeline-box.recon   { border-color: rgba(121,192,255,0.4); color: var(--mvp); }
+  .pipeline-box.sanit   { border-color: rgba(188,140,255,0.4); color: var(--ai); }
+  .pipeline-box.ai      { border-color: rgba(188,140,255,0.4); color: var(--ai); }
+  .pipeline-box.api     { border-color: rgba(247,129,102,0.4); color: var(--accent); }
+  .pipeline-box.storage { border-color: rgba(227,179,65,0.4);  color: var(--scaling); }
+
+  .pipeline-label {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.6rem;
+    color: var(--text-dim);
+    text-align: center;
+  }
+
+  .pipeline-arrow {
+    color: var(--text-dim);
+    font-size: 1.2rem;
+    padding: 0 0.3rem;
+    margin-bottom: 1.2rem;
+  }
+
+  .pipeline-boundary {
+    border: 1px dashed var(--border);
+    border-radius: 6px;
+    padding: 0.75rem 1rem;
+    margin: 1.5rem 0 0;
+    position: relative;
+  }
+
+  .pipeline-boundary-label {
+    position: absolute;
+    top: -0.6rem;
+    left: 1rem;
+    background: var(--surface);
+    padding: 0 0.4rem;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.6rem;
+    color: var(--text-dim);
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+  }
+
+  /* ── Sources table ── */
+  .sources-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr;
+    gap: 1rem;
+    margin: 1rem 0;
+  }
+
+  .source-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 1rem;
+  }
+
+  .source-card.active { border-color: rgba(86,211,100,0.4); }
+  .source-card.mvp-only { border-color: rgba(121,192,255,0.3); opacity: 0.7; }
+
+  .source-card .source-name {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.8rem;
+    font-weight: 700;
+    margin-bottom: 0.4rem;
+  }
+
+  .source-card.active .source-name { color: var(--poc); }
+  .source-card.mvp-only .source-name { color: var(--mvp); }
+
+  .source-card p { font-size: 0.78rem; margin: 0; color: var(--text-muted); }
+
+  .source-card .stage-row {
+    display: flex;
+    gap: 0.4rem;
+    margin-top: 0.6rem;
+  }
+
+  /* ── Info blocks ── */
+  .info-block {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--accent2);
+    border-radius: 0 6px 6px 0;
+    padding: 1rem 1.25rem;
+    margin: 1rem 0;
+  }
+
+  .info-block.warning { border-left-color: var(--accent4); }
+  .info-block.success { border-left-color: var(--poc); }
+  .info-block.ai-block { border-left-color: var(--ai); }
+
+  .info-block p { margin: 0; font-size: 0.85rem; }
+
+  /* ── Storage cards ── */
+  .storage-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 1rem;
+    margin: 1rem 0;
+  }
+
+  .storage-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 1.25rem;
+  }
+
+  .storage-card h4 {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.8rem;
+    font-weight: 700;
+    color: var(--scaling);
+    margin-bottom: 0.75rem;
+    padding-bottom: 0.5rem;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .storage-card p { font-size: 0.82rem; margin-bottom: 0.5rem; }
+
+  .index-list {
+    list-style: none;
+    margin-top: 0.75rem;
+  }
+
+  .index-list li {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.7rem;
+    color: var(--text-muted);
+    padding: 0.3rem 0.5rem;
+    background: var(--surface2);
+    border-radius: 3px;
+    margin-bottom: 0.35rem;
+  }
+
+  .index-list li span {
+    color: var(--accent4);
+    font-size: 0.65rem;
+    margin-left: 0.5rem;
+  }
+
+  /* ── API endpoints ── */
+  .endpoint-list { display: flex; flex-direction: column; gap: 0.5rem; margin: 1rem 0; }
+
+  .endpoint {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 0.75rem 1rem;
+    transition: border-color 0.15s;
+  }
+
+  .endpoint:hover { border-color: var(--accent2); }
+
+  .method {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.7rem;
+    font-weight: 700;
+    padding: 0.2rem 0.5rem;
+    border-radius: 3px;
+    min-width: 3.5rem;
+    text-align: center;
+  }
+
+  .method.post { background: rgba(121,192,255,0.15); color: var(--mvp); border: 1px solid rgba(121,192,255,0.3); }
+  .method.get  { background: rgba(86,211,100,0.15);  color: var(--poc); border: 1px solid rgba(86,211,100,0.3); }
+
+  .endpoint-path {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.8rem;
+    color: var(--text);
+    flex: 1;
+  }
+
+  .endpoint-desc {
+    font-size: 0.78rem;
+    color: var(--text-muted);
+  }
+
+  .endpoint-stage {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.62rem;
+    padding: 0.15rem 0.4rem;
+    border-radius: 3px;
+  }
+
+  /* ── Dual mode ── */
+  .mode-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 1rem;
+    margin: 1rem 0;
+  }
+
+  .mode-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 1.25rem;
+  }
+
+  .mode-card.confident { border-color: rgba(86,211,100,0.4); }
+  .mode-card.humble    { border-color: rgba(227,179,65,0.4); }
+
+  .mode-card h4 {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.85rem;
+    font-weight: 700;
+    margin-bottom: 0.6rem;
+  }
+
+  .mode-card.confident h4 { color: var(--poc); }
+  .mode-card.humble h4    { color: var(--accent4); }
+
+  .mode-card p { font-size: 0.82rem; margin-bottom: 0.5rem; }
+
+  .trigger-list {
+    list-style: none;
+    margin-top: 0.5rem;
+  }
+
+  .trigger-list li {
+    font-size: 0.78rem;
+    color: var(--text-muted);
+    padding: 0.2rem 0;
+    padding-left: 1rem;
+    position: relative;
+  }
+
+  .trigger-list li::before {
+    content: '→';
+    position: absolute;
+    left: 0;
+    color: var(--text-dim);
+  }
+
+  /* ── Scaling table ── */
+  .scaling-table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 1rem 0;
+    font-size: 0.82rem;
+  }
+
+  .scaling-table th {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.65rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--text-dim);
+    text-align: left;
+    padding: 0.6rem 1rem;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .scaling-table td {
+    padding: 0.75rem 1rem;
+    border-bottom: 1px solid var(--border);
+    color: #c9d1d9;
+    vertical-align: top;
+  }
+
+  .scaling-table tr:last-child td { border-bottom: none; }
+  .scaling-table tr:hover td { background: var(--surface); }
+
+  .scaling-table td:first-child {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.72rem;
+    white-space: nowrap;
+  }
+
+  /* ── Footer ── */
+  footer {
+    border-top: 1px solid var(--border);
+    padding: 1.25rem 3rem;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.7rem;
+    color: var(--text-dim);
+    display: flex;
+    justify-content: space-between;
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="header-left">
+    <h1>Incident Timeline <span>System</span></h1>
+    <p>Architecture Reference — Living document. Update as stages are completed.</p>
+  </div>
+  <div class="stage-badges">
+    <span class="badge badge-poc">POC — Active</span>
+    <span class="badge badge-mvp">MVP — Planned</span>
+    <span class="badge badge-s1">Scaling Phase 1</span>
+    <span class="badge badge-s2">Scaling Phase 2+</span>
+  </div>
+</header>
+
+<div class="page">
+
+  <nav>
+    <div class="nav-label">Sections</div>
+    <ul>
+      <li><a href="#overview">Overview</a></li>
+      <li><a href="#pipeline">Pipeline</a></li>
+      <li><a href="#sources">Data Sources</a></li>
+      <li><a href="#ingestion">Ingestion</a></li>
+      <li><a href="#normalization">Normalization</a></li>
+      <li><a href="#reconstruction">Reconstruction</a></li>
+      <li><a href="#sanitization">ISanitizationService</a></li>
+      <li><a href="#storage">Storage</a></li>
+      <li><a href="#api">REST API</a></li>
+      <li><a href="#ai">AI Layer</a></li>
+      <li><a href="#scaling">Scaling Path</a></li>
+    </ul>
+  </nav>
+
+  <main>
+
+    <!-- Overview -->
+    <section id="overview">
+      <div class="section-header">
+        <span class="section-number">01</span>
+        <h2>Overview</h2>
+      </div>
+      <p>A .NET backend service that ingests logs, deployment signals, and queue events from multiple sources, normalizes and sorts them chronologically, and exposes the result via REST API as a clear incident story.</p>
+      <p>The core metric is <strong>Time to Root Cause (TTRC)</strong> — replacing manual multi-system log-hunting with a single auditable chronological view.</p>
+      <div class="info-block success">
+        <p><strong>Hard boundary:</strong> the deterministic reconstruction pipeline is fully rule-based and auditable. Given the same inputs it always produces the same output. The AI layer sits on top as a presentation and acceleration layer only — it never participates in reconstruction.</p>
+      </div>
+    </section>
+
+    <!-- Pipeline diagram -->
+    <section id="pipeline">
+      <div class="section-header">
+        <span class="section-number">02</span>
+        <h2>Pipeline</h2>
+      </div>
+      <div class="pipeline">
+        <div class="pipeline-flow">
+          <div class="pipeline-node">
+            <div class="pipeline-box source">Logs</div>
+            <div class="pipeline-label">POC+</div>
+          </div>
+          <div class="pipeline-arrow">+</div>
+          <div class="pipeline-node">
+            <div class="pipeline-box source">Deployment</div>
+            <div class="pipeline-label">POC+</div>
+          </div>
+          <div class="pipeline-arrow">+</div>
+          <div class="pipeline-node">
+            <div class="pipeline-box source" style="opacity:0.55">Queue</div>
+            <div class="pipeline-label">MVP+</div>
+          </div>
+          <div class="pipeline-arrow">→</div>
+          <div class="pipeline-node">
+            <div class="pipeline-box ingest">Ingestion</div>
+            <div class="pipeline-label">dedup here</div>
+          </div>
+          <div class="pipeline-arrow">→</div>
+          <div class="pipeline-node">
+            <div class="pipeline-box normal">Normalization</div>
+            <div class="pipeline-label">UTC + tagging</div>
+          </div>
+          <div class="pipeline-arrow">→</div>
+          <div class="pipeline-node">
+            <div class="pipeline-box recon">Reconstruction</div>
+            <div class="pipeline-label">sort + assemble</div>
+          </div>
+          <div class="pipeline-arrow">→</div>
+          <div class="pipeline-node">
+            <div class="pipeline-box api">REST API</div>
+            <div class="pipeline-label">timeline response</div>
+          </div>
+        </div>
+
+        <div class="pipeline-boundary">
+          <span class="pipeline-boundary-label">MVP+ — AI Layer</span>
+          <div class="pipeline-flow" style="margin-top:0.25rem">
+            <div class="pipeline-node">
+              <div class="pipeline-box recon">Reconstruction</div>
+              <div class="pipeline-label">deterministic</div>
+            </div>
+            <div class="pipeline-arrow">→</div>
+            <div class="pipeline-node">
+              <div class="pipeline-box sanit">ISanitizationService</div>
+              <div class="pipeline-label">strip PII</div>
+            </div>
+            <div class="pipeline-arrow">→</div>
+            <div class="pipeline-node">
+              <div class="pipeline-box ai">IIncidentAIService</div>
+              <div class="pipeline-label">Anthropic SDK</div>
+            </div>
+            <div class="pipeline-arrow">→</div>
+            <div class="pipeline-node">
+              <div class="pipeline-box api">REST API</div>
+              <div class="pipeline-label">+ ai field</div>
+            </div>
+          </div>
+        </div>
+
+        <div style="display:flex; gap:1rem; margin-top:1.25rem; flex-wrap:wrap">
+          <div style="display:flex;align-items:center;gap:0.4rem;font-family:'JetBrains Mono',monospace;font-size:0.65rem;color:var(--text-dim)">
+            <div style="width:10px;height:10px;border-radius:2px;background:rgba(86,211,100,0.2);border:1px solid rgba(86,211,100,0.4)"></div> POC
+          </div>
+          <div style="display:flex;align-items:center;gap:0.4rem;font-family:'JetBrains Mono',monospace;font-size:0.65rem;color:var(--text-dim)">
+            <div style="width:10px;height:10px;border-radius:2px;background:rgba(121,192,255,0.2);border:1px solid rgba(121,192,255,0.4)"></div> MVP+
+          </div>
+          <div style="display:flex;align-items:center;gap:0.4rem;font-family:'JetBrains Mono',monospace;font-size:0.65rem;color:var(--text-dim)">
+            <div style="width:10px;height:10px;border-radius:2px;background:rgba(188,140,255,0.2);border:1px solid rgba(188,140,255,0.4)"></div> AI Layer
+          </div>
+          <div style="display:flex;align-items:center;gap:0.4rem;font-family:'JetBrains Mono',monospace;font-size:0.65rem;color:var(--text-dim)">
+            <div style="width:10px;height:10px;border-radius:2px;background:rgba(247,129,102,0.2);border:1px solid rgba(247,129,102,0.4)"></div> API Surface
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Data Sources -->
+    <section id="sources">
+      <div class="section-header">
+        <span class="section-number">03</span>
+        <h2>Data Sources</h2>
+      </div>
+      <p>Three event sources feed the system. Two are active at POC, the third is added at MVP.</p>
+      <div class="sources-grid">
+        <div class="source-card active">
+          <div class="source-name">Logs</div>
+          <p>Application log lines from services. Types: <code>info</code>, <code>warn</code>, <code>error</code></p>
+          <div class="stage-row"><span class="badge badge-poc">POC</span></div>
+        </div>
+        <div class="source-card active">
+          <div class="source-name">Deployment Signals</div>
+          <p>CI pipeline events. Types: <code>deploy_start</code>, <code>deploy_complete</code></p>
+          <div class="stage-row"><span class="badge badge-poc">POC</span></div>
+        </div>
+        <div class="source-card mvp-only">
+          <div class="source-name">Queue Depth Metrics</div>
+          <p>Queue depth readings over time — completes the deploy → queue → downstream triangle.</p>
+          <div class="stage-row"><span class="badge badge-mvp">MVP+</span></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Ingestion -->
+    <section id="ingestion">
+      <div class="section-header">
+        <span class="section-number">04</span>
+        <h2>Ingestion</h2>
+      </div>
+      <p>Two ingestion modes, both feeding into the same normalization pipeline — the source of events is transparent to everything downstream.</p>
+
+      <h3>Push ingestion (POC+)</h3>
+      <p>The caller POSTs a batch of events directly to <code>POST /events/ingest</code>. Works well for seed data, CI pipeline webhooks, and programmatic ingestion.</p>
+
+      <h3>Pull ingestion (MVP+)</h3>
+      <p>The system fetches events directly from a configured source via <code>IEventSourceConnector</code>. The first implementation is a MongoDB connector. Future connector types are additive — no pipeline changes required.</p>
+
+      <h3>Deduplication</h3>
+      <div class="info-block warning">
+        <p><strong>Deduplication happens at ingestion, not normalization.</strong> Before persisting each event, ingestion checks for an exact match on <code>timestamp + source + service + message</code> via a unique compound MongoDB index. Duplicate events are dropped and counted in <code>duplicatesDropped</code>. Normalization owns no deduplication logic.</p>
+      </div>
+      <p>This covers the common real-world cases: log shipper retries on network failure, CI pipeline re-triggers, multiple shippers tailing the same file, manual re-ingestion of the seed dataset.</p>
+    </section>
+
+    <!-- Normalization -->
+    <section id="normalization">
+      <div class="section-header">
+        <span class="section-number">05</span>
+        <h2>Normalization Pipeline</h2>
+      </div>
+      <p>Two operations run in sequence on every ingested event:</p>
+
+      <h3>UTC normalization</h3>
+      <p>All timestamps are parsed and converted to UTC, eliminating timezone ambiguity as a source of incorrect ordering. Events with timestamps within a configurable threshold (default <strong>500ms</strong>) are flagged as potentially concurrent rather than strictly ordered, to account for NTP clock skew across distributed services.</p>
+
+      <h3>Source and type tagging</h3>
+      <p>Each event is tagged with its source (<code>logs</code>, <code>deployment</code>, <code>queue</code>) and a normalized type value — allowing the reconstruction layer to reason about events from different systems in a uniform way.</p>
+    </section>
+
+    <!-- Reconstruction -->
+    <section id="reconstruction">
+      <div class="section-header">
+        <span class="section-number">06</span>
+        <h2>Reconstruction</h2>
+      </div>
+      <p>Queries the <code>events</code> collection by incident window (start/end timestamps) and optional service filter, sorts chronologically, and assembles the ordered timeline. This is the core value-delivery step.</p>
+      <div class="info-block success">
+        <p><strong>The reconstruction pipeline is fully deterministic.</strong> Given the same inputs, it always produces the same output. Post-incident reviews require reproducible evidence — this is non-negotiable.</p>
+      </div>
+    </section>
+
+    <!-- Sanitization -->
+    <section id="sanitization">
+      <div class="section-header">
+        <span class="section-number">07</span>
+        <h2>ISanitizationService</h2>
+      </div>
+      <div class="info-block ai-block">
+        <p><strong>A domain service — not ASP.NET Core HTTP middleware.</strong> Called explicitly in the reconstruction pipeline immediately before <code>IIncidentAIService.AnalyzeAsync</code>.</p>
+      </div>
+      <p>Operates on typed objects: <code>ReconstructedTimeline</code> in, <code>SanitizedTimeline</code> out. The type distinction makes it impossible to accidentally pass an unsanitized timeline to the LLM — the compiler enforces the sanitization step.</p>
+      <p>At <strong>POC</strong>: passive stub — registered via DI, logs what it would strip, no real scrubbing.<br>
+      At <strong>MVP</strong>: full PII scrubbing — service credentials, user identifiers, internal hostnames, regulated data fields.</p>
+      <p>The sanitization layer is a product feature, not just a safeguard. Enterprise customers require data residency guarantees.</p>
+    </section>
+
+    <!-- Storage -->
+    <section id="storage">
+      <div class="section-header">
+        <span class="section-number">08</span>
+        <h2>Storage</h2>
+      </div>
+      <div class="storage-grid">
+        <div class="storage-card">
+          <h4>events collection</h4>
+          <p><strong>Immutable once written.</strong> Events are never updated after ingestion. Events never carry an <code>incidentId</code> field — the relationship is established at query time by the reconstruction window.</p>
+          <ul class="index-list">
+            <li>{ timestamp, service } <span>window queries</span></li>
+            <li>{ timestamp, source, service, message } <span>unique — dedup</span></li>
+          </ul>
+        </div>
+        <div class="storage-card">
+          <h4>incidents collection</h4>
+          <p><strong>Does not store a timeline array.</strong> The timeline is assembled at query time by re-querying the events collection using the incident's stored window and services filter.</p>
+          <p>Stores: <code>incidentId</code>, <code>window</code>, <code>services</code>, <code>eventCount</code>, <code>anomalyCount</code>, metadata, <code>ai</code> (null at POC)</p>
+        </div>
+      </div>
+      <div class="info-block">
+        <p><strong>Incident identity:</strong> <code>incidentId</code> is the stable primary key, fully decoupled from the time window. Engineers refine windows during investigation without creating duplicate records. Reconstruction and persistence are one atomic operation.</p>
+      </div>
+      <div class="info-block warning">
+        <p><strong>Event-to-incident relationship:</strong> <code>GET /incidents/{id}/events</code> loads the incident document, reads its current <code>window</code> and <code>services</code>, and re-queries the events collection. Always reflects the current window, even after a window update.</p>
+      </div>
+    </section>
+
+    <!-- REST API -->
+    <section id="api">
+      <div class="section-header">
+        <span class="section-number">09</span>
+        <h2>REST API</h2>
+      </div>
+      <p>Four endpoints at POC. One additional endpoint added at MVP+.</p>
+      <div class="endpoint-list">
+        <div class="endpoint">
+          <span class="method post">POST</span>
+          <span class="endpoint-path">/events/ingest</span>
+          <span class="endpoint-desc">Batch ingest of mixed events from any source combination</span>
+          <span class="badge badge-poc endpoint-stage">POC</span>
+        </div>
+        <div class="endpoint">
+          <span class="method post">POST</span>
+          <span class="endpoint-path">/incidents/reconstruct</span>
+          <span class="endpoint-desc">Reconstruct timeline, persist incident record, return assembled timeline</span>
+          <span class="badge badge-poc endpoint-stage">POC</span>
+        </div>
+        <div class="endpoint">
+          <span class="method get">GET</span>
+          <span class="endpoint-path">/incidents/{id}</span>
+          <span class="endpoint-desc">Retrieve stored incident record with timeline assembled at query time</span>
+          <span class="badge badge-poc endpoint-stage">POC</span>
+        </div>
+        <div class="endpoint">
+          <span class="method get">GET</span>
+          <span class="endpoint-path">/incidents/{id}/events</span>
+          <span class="endpoint-desc">Full event detail with optional type and anomaly filters</span>
+          <span class="badge badge-poc endpoint-stage">POC</span>
+        </div>
+        <div class="endpoint" style="opacity:0.65">
+          <span class="method post">POST</span>
+          <span class="endpoint-path">/incidents/reconstruct/pull</span>
+          <span class="endpoint-desc">Reconstruct via IEventSourceConnector — no events in request body</span>
+          <span class="badge badge-mvp endpoint-stage">MVP+</span>
+        </div>
+      </div>
+      <div class="info-block" style="margin-top:1rem">
+        <p>The API response makes the boundary between deterministic and AI-generated fields explicit at MVP+. Consumers can display only the deterministic timeline and ignore the AI summary entirely — for example in a post-incident review context.</p>
+      </div>
+    </section>
+
+    <!-- AI Layer -->
+    <section id="ai">
+      <div class="section-header">
+        <span class="section-number">10</span>
+        <h2>AI Layer — MVP+</h2>
+      </div>
+      <div class="info-block ai-block">
+        <p>The AI layer operates strictly as a <strong>presentation and acceleration layer</strong> on top of the reconstructed timeline. It compresses and interprets — it does not reconstruct.</p>
+      </div>
+      <p>The LLM receives a clean, sanitized, chronologically ordered timeline — not raw logs. Sanitization is performed by <code>ISanitizationService</code> immediately before the LLM call.</p>
+
+      <h3>Dual-mode runtime behaviour</h3>
+      <div class="mode-grid">
+        <div class="mode-card confident">
+          <h4>Confident Mode</h4>
+          <p>All conditions must be met:</p>
+          <ul class="trigger-list">
+            <li>1+ deployment event in window</li>
+            <li>15+ events total</li>
+            <li>2+ sources represented</li>
+            <li>Within 30-minute correlation window</li>
+          </ul>
+          <p style="margin-top:0.75rem;font-size:0.78rem;">Produces root cause hypothesis with explicit reasoning.</p>
+        </div>
+        <div class="mode-card humble">
+          <h4>Humble Mode</h4>
+          <p>Any condition fails → humble mode.</p>
+          <ul class="trigger-list">
+            <li>Explicitly states what is missing</li>
+            <li>Surfaces most anomalous event</li>
+            <li>Never guesses</li>
+          </ul>
+          <p style="margin-top:0.75rem;font-size:0.78rem;">All thresholds configurable via environment/config.</p>
+        </div>
+      </div>
+      <div class="info-block warning" style="margin-top:1rem">
+        <p>Designing explicitly for humble mode is as important as the confident mode. A system that always produces an answer regardless of signal quality creates false confidence at exactly the moment when an engineer needs to trust their tools.</p>
+      </div>
+
+      <h3>IIncidentAIService</h3>
+      <p>The LLM provider is hidden behind a single interface. At MVP the implementation uses the Anthropic SDK. Swapping to OpenAI or Azure OpenAI is a <strong>single class change</strong> — no architectural impact.</p>
+    </section>
+
+    <!-- Scaling -->
+    <section id="scaling">
+      <div class="section-header">
+        <span class="section-number">11</span>
+        <h2>Scaling Path</h2>
+      </div>
+      <table class="scaling-table">
+        <thead>
+          <tr>
+            <th>Stage</th>
+            <th>Addition</th>
+            <th>Notes</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><span class="badge badge-s1">Scaling 1</span></td>
+            <td>Qdrant vector store, embedding pipeline, RAG over historical incidents</td>
+            <td>Root cause hypotheses improve over time as incident history accumulates</td>
+          </tr>
+          <tr>
+            <td><span class="badge badge-s1">Scaling 1</span></td>
+            <td>Rule-based anomaly detection</td>
+            <td>Deterministic statistical flagging — std deviation thresholds, error rate jumps</td>
+          </tr>
+          <tr>
+            <td><span class="badge badge-s1">Scaling 1</span></td>
+            <td>React dashboard</td>
+            <td>Read-only incident timeline viewer</td>
+          </tr>
+          <tr>
+            <td><span class="badge badge-s2">Scaling 2</span></td>
+            <td>Python microservice extraction</td>
+            <td><code>qdrant-client</code> and <code>sentence-transformers</code> are Python-native; RAG logic extracts via <code>IIncidentAIService</code> HTTP client</td>
+          </tr>
+          <tr>
+            <td><span class="badge badge-s2">Scaling 2+</span></td>
+            <td>Azure deployment</td>
+            <td>Container Apps or AKS; MongoDB Atlas and Qdrant Cloud free tiers available</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+  </main>
+</div>
+
+<footer>
+  <span>Incident Timeline System — Architecture Reference</span>
+  <span>Living document — update as stages complete</span>
+</footer>
+
+<script>
+  // Active nav highlight on scroll
+  const sections = document.querySelectorAll('section[id]');
+  const navLinks = document.querySelectorAll('nav a');
+
+  const observer = new IntersectionObserver((entries) => {
+    entries.forEach(entry => {
+      if (entry.isIntersecting) {
+        navLinks.forEach(link => {
+          link.classList.toggle('active', link.getAttribute('href') === '#' + entry.target.id);
+        });
+      }
+    });
+  }, { rootMargin: '-30% 0px -60% 0px' });
+
+  sections.forEach(s => observer.observe(s));
+</script>
+
+</body>
+</html>

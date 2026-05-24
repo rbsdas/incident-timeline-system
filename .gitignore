@@ -1,0 +1,23 @@
+## .NET
+bin/
+obj/
+*.user
+*.suo
+.vs/
+*.DotSettings.user
+
+## Rider
+.idea/
+
+## VS Code
+.vscode/
+
+## Docker volumes
+mongo_data/
+
+## OS
+.DS_Store
+Thumbs.db
+
+## Private docs
+docs/origin/
