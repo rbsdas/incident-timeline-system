@@ -31,4 +31,11 @@ public class IncidentEvent
     [BsonElement("anomaly")]
     [BsonIgnoreIfNull]
     public bool? Anomaly { get; set; }
+
+    [BsonElement("ingestedAt")]
+    public DateTime IngestedAt { get; set; }
+
+    [BsonElement("normalizedAt")]
+    [BsonIgnoreIfNull]
+    public DateTime? NormalizedAt { get; set; }
 }
