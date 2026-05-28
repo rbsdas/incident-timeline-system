@@ -1,7 +1,7 @@
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /repo
 
-COPY IncidentTimeline.sln ./
+COPY IncidentTimeline.slnx ./
 COPY src/IncidentTimeline.Core/IncidentTimeline.Core.csproj src/IncidentTimeline.Core/
 COPY src/IncidentTimeline.Ingestion/IncidentTimeline.Ingestion.csproj src/IncidentTimeline.Ingestion/
 COPY src/IncidentTimeline.Normalization/IncidentTimeline.Normalization.csproj src/IncidentTimeline.Normalization/
