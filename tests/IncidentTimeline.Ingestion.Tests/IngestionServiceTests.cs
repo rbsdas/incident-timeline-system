@@ -1,4 +1,5 @@
 using IncidentTimeline.Core.Models;
+using IncidentTimeline.Core.Services;
 using IncidentTimeline.Ingestion.Dtos;
 using IncidentTimeline.Ingestion.Exceptions;
 using IncidentTimeline.Ingestion.Repositories;
@@ -10,11 +11,15 @@ namespace IncidentTimeline.Ingestion.Tests;
 public class IngestionServiceTests
 {
     private readonly Mock<IEventRepository> _repoMock = new();
+    private readonly Mock<INormalizationService> _normalizationMock = new();
     private readonly IngestionService _sut;
 
     public IngestionServiceTests()
     {
-        _sut = new IngestionService(_repoMock.Object);
+        _normalizationMock
+            .Setup(n => n.NormalizeAll(It.IsAny<IReadOnlyList<IncidentEvent>>()))
+            .Returns<IReadOnlyList<IncidentEvent>>(e => e);
+        _sut = new IngestionService(_repoMock.Object, _normalizationMock.Object);
     }
 
     [Fact]
@@ -92,20 +97,16 @@ public class IngestionServiceTests
     }
 
     [Fact]
-    public async Task IngestAsync_TimestampNormalizedToUtc()
+    public async Task IngestAsync_DelegatesToNormalizationService()
     {
         _repoMock.Setup(r => r.BulkInsertAsync(It.IsAny<IReadOnlyList<IncidentEvent>>(), default))
                  .ReturnsAsync((1, 0));
 
-        var dto = ValidDto();
-        dto.Timestamp = "2024-03-15T16:03:00+02:00"; // UTC+2 offset
+        await _sut.IngestAsync([ValidDto()]);
 
-        await _sut.IngestAsync([dto]);
-
-        _repoMock.Verify(r => r.BulkInsertAsync(
-            It.Is<IReadOnlyList<IncidentEvent>>(list =>
-                list[0].Timestamp == new DateTime(2024, 3, 15, 14, 3, 0, DateTimeKind.Utc)),
-            default));
+        _normalizationMock.Verify(
+            n => n.NormalizeAll(It.IsAny<IReadOnlyList<IncidentEvent>>()),
+            Times.Once);
     }
 
     [Fact]
@@ -123,7 +124,7 @@ public class IngestionServiceTests
 
     private static IngestEventDto ValidDto() => new()
     {
-        Timestamp = "2024-03-15T14:03:00Z",
+        Timestamp = "2026-03-15T14:03:00Z",
         Source = "logs",
         Service = "payment-api",
         Type = "info",

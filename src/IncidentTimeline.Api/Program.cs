@@ -1,7 +1,9 @@
 using IncidentTimeline.Core.Configuration;
 using IncidentTimeline.Core.Infrastructure;
+using IncidentTimeline.Core.Services;
 using IncidentTimeline.Ingestion.Repositories;
 using IncidentTimeline.Ingestion.Services;
+using IncidentTimeline.Normalization.Services;
 using Microsoft.Extensions.Options;
 using MongoDB.Driver;
 
@@ -29,6 +31,9 @@ builder.Services.AddSingleton<IMongoDatabase>(sp =>
 });
 
 builder.Services.AddSingleton<MongoDbIndexInitializer>();
+
+// Normalization
+builder.Services.AddSingleton<INormalizationService, NormalizationService>();
 
 // Ingestion
 builder.Services.AddSingleton<IEventRepository, MongoEventRepository>();
