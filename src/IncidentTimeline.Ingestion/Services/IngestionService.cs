@@ -1,12 +1,13 @@
 using System.Globalization;
 using IncidentTimeline.Core.Models;
+using IncidentTimeline.Core.Services;
 using IncidentTimeline.Ingestion.Dtos;
 using IncidentTimeline.Ingestion.Exceptions;
 using IncidentTimeline.Ingestion.Repositories;
 
 namespace IncidentTimeline.Ingestion.Services;
 
-public class IngestionService(IEventRepository repository) : IIngestionService
+public class IngestionService(IEventRepository repository, INormalizationService normalizationService) : IIngestionService
 {
     private static readonly HashSet<string> ValidSources =
         new(StringComparer.OrdinalIgnoreCase) { "logs", "deployment" };
@@ -16,8 +17,8 @@ public class IngestionService(IEventRepository repository) : IIngestionService
         CancellationToken cancellationToken = default)
     {
         var mapped = events.Select(Map).ToList();
-        var (inserted, duplicates) = await repository.BulkInsertAsync(mapped, cancellationToken);
-
+        var normalized = normalizationService.NormalizeAll(mapped);
+        var (inserted, duplicates) = await repository.BulkInsertAsync(normalized, cancellationToken);
         return new IngestionResult { Ingested = inserted, DuplicatesDropped = duplicates };
     }
 
@@ -31,8 +32,8 @@ public class IngestionService(IEventRepository repository) : IIngestionService
 
         return new IncidentEvent
         {
-            Timestamp = ts.ToUniversalTime(),
-            Source = dto.Source.ToLowerInvariant(),
+            Timestamp = ts,
+            Source = dto.Source,
             Service = dto.Service,
             Type = dto.Type,
             Message = dto.Message,
