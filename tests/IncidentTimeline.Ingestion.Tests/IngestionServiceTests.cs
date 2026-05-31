@@ -124,7 +124,7 @@ public class IngestionServiceTests
 
     private static IngestEventDto ValidDto() => new()
     {
-        Timestamp = "2024-03-15T14:03:00Z",
+        Timestamp = "2026-03-15T14:03:00Z",
         Source = "logs",
         Service = "payment-api",
         Type = "info",

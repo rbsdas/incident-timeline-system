@@ -10,7 +10,7 @@ public class NormalizationServiceTests
     [Fact]
     public void Normalize_ConvertsLocalTimestampToUtc()
     {
-        var evt = Event(timestamp: new DateTime(2024, 3, 15, 16, 3, 0, DateTimeKind.Local));
+        var evt = Event(timestamp: new DateTime(2026, 3, 15, 16, 3, 0, DateTimeKind.Local));
 
         _sut.Normalize(evt);
 
@@ -20,7 +20,7 @@ public class NormalizationServiceTests
     [Fact]
     public void Normalize_AlreadyUtcTimestamp_RemainsUnchanged()
     {
-        var utc = new DateTime(2024, 3, 15, 14, 3, 0, DateTimeKind.Utc);
+        var utc = new DateTime(2026, 3, 15, 14, 3, 0, DateTimeKind.Utc);
         var evt = Event(timestamp: utc);
 
         _sut.Normalize(evt);
@@ -122,7 +122,7 @@ public class NormalizationServiceTests
         string service = "payment-api",
         string message = "test event") => new()
     {
-        Timestamp = timestamp ?? new DateTime(2024, 3, 15, 14, 3, 0, DateTimeKind.Utc),
+        Timestamp = timestamp ?? new DateTime(2026, 3, 15, 14, 3, 0, DateTimeKind.Utc),
         Source = source,
         Type = type,
         Service = service,
