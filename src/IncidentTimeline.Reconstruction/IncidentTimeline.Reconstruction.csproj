@@ -2,6 +2,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\IncidentTimeline.Core\IncidentTimeline.Core.csproj" />
+    <ProjectReference Include="..\IncidentTimeline.Sanitization\IncidentTimeline.Sanitization.csproj" />
   </ItemGroup>
 
   <ItemGroup>

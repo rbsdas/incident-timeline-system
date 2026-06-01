@@ -2,6 +2,8 @@ using IncidentTimeline.Core.Models;
 using IncidentTimeline.Reconstruction.Dtos;
 using IncidentTimeline.Reconstruction.Repositories;
 using IncidentTimeline.Reconstruction.Services;
+using IncidentTimeline.Sanitization.Models;
+using IncidentTimeline.Sanitization.Services;
 using Moq;
 
 namespace IncidentTimeline.Reconstruction.Tests;
@@ -10,6 +12,7 @@ public class ReconstructionServiceTests
 {
     private readonly Mock<IEventQueryRepository> _eventRepo = new();
     private readonly Mock<IIncidentRepository> _incidentRepo = new();
+    private readonly Mock<ISanitizationService> _sanitization = new();
     private readonly ReconstructionService _sut;
 
     public ReconstructionServiceTests()
@@ -18,7 +21,18 @@ public class ReconstructionServiceTests
             .Setup(r => r.UpsertAsync(It.IsAny<Incident>(), default))
             .Returns(Task.CompletedTask);
 
-        _sut = new ReconstructionService(_eventRepo.Object, _incidentRepo.Object);
+        _sanitization
+            .Setup(s => s.Sanitize(It.IsAny<ReconstructedTimeline>()))
+            .Returns((ReconstructedTimeline t) => new SanitizedTimeline
+            {
+                IncidentId = t.IncidentId,
+                WindowStart = t.WindowStart,
+                WindowEnd = t.WindowEnd,
+                Services = t.Services,
+                Events = t.Events
+            });
+
+        _sut = new ReconstructionService(_eventRepo.Object, _incidentRepo.Object, _sanitization.Object);
     }
 
     // ── ReconstructAsync ─────────────────────────────────────────────────────
