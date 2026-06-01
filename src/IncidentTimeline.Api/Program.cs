@@ -4,6 +4,8 @@ using IncidentTimeline.Core.Services;
 using IncidentTimeline.Ingestion.Repositories;
 using IncidentTimeline.Ingestion.Services;
 using IncidentTimeline.Normalization.Services;
+using IncidentTimeline.Reconstruction.Repositories;
+using IncidentTimeline.Reconstruction.Services;
 using Microsoft.Extensions.Options;
 using MongoDB.Driver;
 
@@ -38,6 +40,11 @@ builder.Services.AddSingleton<INormalizationService, NormalizationService>();
 // Ingestion
 builder.Services.AddSingleton<IEventRepository, MongoEventRepository>();
 builder.Services.AddSingleton<IIngestionService, IngestionService>();
+
+// Reconstruction
+builder.Services.AddSingleton<IEventQueryRepository, MongoEventQueryRepository>();
+builder.Services.AddSingleton<IIncidentRepository, MongoIncidentRepository>();
+builder.Services.AddSingleton<IReconstructionService, ReconstructionService>();
 
 var app = builder.Build();
 
