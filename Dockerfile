@@ -6,6 +6,7 @@ COPY src/IncidentTimeline.Core/IncidentTimeline.Core.csproj src/IncidentTimeline
 COPY src/IncidentTimeline.Ingestion/IncidentTimeline.Ingestion.csproj src/IncidentTimeline.Ingestion/
 COPY src/IncidentTimeline.Normalization/IncidentTimeline.Normalization.csproj src/IncidentTimeline.Normalization/
 COPY src/IncidentTimeline.Reconstruction/IncidentTimeline.Reconstruction.csproj src/IncidentTimeline.Reconstruction/
+COPY src/IncidentTimeline.Sanitization/IncidentTimeline.Sanitization.csproj src/IncidentTimeline.Sanitization/
 COPY src/IncidentTimeline.Api/IncidentTimeline.Api.csproj src/IncidentTimeline.Api/
 
 RUN dotnet restore src/IncidentTimeline.Api/IncidentTimeline.Api.csproj

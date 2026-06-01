@@ -5,11 +5,13 @@
     <Project Path="src/IncidentTimeline.Ingestion/IncidentTimeline.Ingestion.csproj" />
     <Project Path="src/IncidentTimeline.Normalization/IncidentTimeline.Normalization.csproj" />
     <Project Path="src/IncidentTimeline.Reconstruction/IncidentTimeline.Reconstruction.csproj" />
+    <Project Path="src/IncidentTimeline.Sanitization/IncidentTimeline.Sanitization.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/IncidentTimeline.Api.Tests/IncidentTimeline.Api.Tests.csproj" />
     <Project Path="tests/IncidentTimeline.Ingestion.Tests/IncidentTimeline.Ingestion.Tests.csproj" />
     <Project Path="tests/IncidentTimeline.Normalization.Tests/IncidentTimeline.Normalization.Tests.csproj" />
     <Project Path="tests/IncidentTimeline.Reconstruction.Tests/IncidentTimeline.Reconstruction.Tests.csproj" />
+    <Project Path="tests/IncidentTimeline.Sanitization.Tests/IncidentTimeline.Sanitization.Tests.csproj" />
   </Folder>
 </Solution>

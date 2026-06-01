@@ -22,6 +22,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\IncidentTimeline.Reconstruction\IncidentTimeline.Reconstruction.csproj" />
     <ProjectReference Include="..\..\src\IncidentTimeline.Core\IncidentTimeline.Core.csproj" />
+    <ProjectReference Include="..\..\src\IncidentTimeline.Sanitization\IncidentTimeline.Sanitization.csproj" />
   </ItemGroup>
 
 </Project>

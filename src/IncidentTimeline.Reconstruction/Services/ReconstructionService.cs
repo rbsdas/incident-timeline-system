@@ -2,13 +2,16 @@ using System.Globalization;
 using IncidentTimeline.Core.Models;
 using IncidentTimeline.Reconstruction.Dtos;
 using IncidentTimeline.Reconstruction.Repositories;
+using IncidentTimeline.Sanitization.Models;
+using IncidentTimeline.Sanitization.Services;
 using MongoDB.Bson;
 
 namespace IncidentTimeline.Reconstruction.Services;
 
 public class ReconstructionService(
     IEventQueryRepository eventQueryRepository,
-    IIncidentRepository incidentRepository) : IReconstructionService
+    IIncidentRepository incidentRepository,
+    ISanitizationService sanitizationService) : IReconstructionService
 {
     public async Task<ReconstructResponse> ReconstructAsync(
         ReconstructRequest request,
@@ -19,6 +22,20 @@ public class ReconstructionService(
         var services = request.Services is { Count: > 0 } ? request.Services.AsReadOnly() : null;
 
         var events = await eventQueryRepository.GetByWindowAsync(from, to, services, cancellationToken);
+
+        var reconstructed = new ReconstructedTimeline
+        {
+            IncidentId = string.IsNullOrWhiteSpace(request.IncidentId) ? "(pending)" : request.IncidentId,
+            WindowStart = from,
+            WindowEnd = to,
+            Services = services?.ToList() ?? [],
+            Events = events.Select(ToSanitizableEvent).ToList()
+        };
+
+        // Sanitize before any AI analysis — the type boundary ensures unsanitized data never reaches the LLM.
+        var sanitized = sanitizationService.Sanitize(reconstructed);
+        // MVP — AI narrative generation (registered behind IIncidentAIService, not wired at POC):
+        // var aiInsight = await aiService.AnalyzeAsync(sanitized, cancellationToken);
 
         var eventCount = events.Count;
         var anomalyCount = events.Count(e => e.Anomaly == true);
@@ -145,6 +162,18 @@ public class ReconstructionService(
         Service = e.Service,
         Type = e.Type,
         Message = e.Message,
+        Anomaly = e.Anomaly
+    };
+
+    private static TimelineEventEntry ToSanitizableEvent(IncidentEvent e) => new()
+    {
+        Id = e.Id,
+        Timestamp = e.Timestamp,
+        Source = e.Source,
+        Service = e.Service,
+        Type = e.Type,
+        Message = e.Message,
+        Detail = e.Detail,
         Anomaly = e.Anomaly
     };
 }
