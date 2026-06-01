@@ -9,6 +9,11 @@ public interface IReconstructionService
     /// <summary>
     /// Returns null when the incident is not found.
     /// </summary>
+    Task<ReconstructResponse?> GetIncidentAsync(string incidentId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Returns null when the incident is not found.
+    /// </summary>
     Task<IncidentEventsResult?> GetEventsForIncidentAsync(
         string incidentId,
         string? typeFilter,

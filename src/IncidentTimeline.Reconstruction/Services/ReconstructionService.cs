@@ -2,6 +2,7 @@ using System.Globalization;
 using IncidentTimeline.Core.Models;
 using IncidentTimeline.Reconstruction.Dtos;
 using IncidentTimeline.Reconstruction.Repositories;
+using MongoDB.Bson;
 
 namespace IncidentTimeline.Reconstruction.Services;
 
@@ -31,7 +32,7 @@ public class ReconstructionService(
 
         var incident = new Incident
         {
-            Id = existing?.Id,
+            Id = existing?.Id ?? ObjectId.GenerateNewId().ToString(),
             IncidentId = incidentId,
             Window = new IncidentWindow { From = from, To = to },
             Services = services?.ToList() ?? [],
@@ -60,6 +61,40 @@ public class ReconstructionService(
             DiscoveredBy = request.DiscoveredBy,
             Severity = request.Severity,
             Notes = request.Notes,
+            CreatedAt = incident.CreatedAt,
+            UpdatedAt = incident.UpdatedAt,
+            Timeline = events.Select(ToTimelineItem).ToList()
+        };
+    }
+
+    public async Task<ReconstructResponse?> GetIncidentAsync(
+        string incidentId,
+        CancellationToken cancellationToken = default)
+    {
+        var incident = await incidentRepository.GetByIncidentIdAsync(incidentId, cancellationToken);
+        if (incident is null) return null;
+
+        var services = incident.Services.Count > 0 ? (IReadOnlyList<string>)incident.Services : null;
+        var events = await eventQueryRepository.GetByWindowAsync(
+            incident.Window.From,
+            incident.Window.To,
+            services,
+            cancellationToken);
+
+        return new ReconstructResponse
+        {
+            IncidentId = incident.IncidentId,
+            Window = new ReconstructWindowDto
+            {
+                From = incident.Window.From.ToString("O"),
+                To = incident.Window.To.ToString("O")
+            },
+            Services = incident.Services,
+            EventCount = events.Count,
+            AnomalyCount = events.Count(e => e.Anomaly == true),
+            DiscoveredBy = incident.DiscoveredBy,
+            Severity = incident.Severity,
+            Notes = incident.Notes,
             CreatedAt = incident.CreatedAt,
             UpdatedAt = incident.UpdatedAt,
             Timeline = events.Select(ToTimelineItem).ToList()

@@ -7,6 +7,7 @@
     <Project Path="src/IncidentTimeline.Reconstruction/IncidentTimeline.Reconstruction.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/IncidentTimeline.Api.Tests/IncidentTimeline.Api.Tests.csproj" />
     <Project Path="tests/IncidentTimeline.Ingestion.Tests/IncidentTimeline.Ingestion.Tests.csproj" />
     <Project Path="tests/IncidentTimeline.Normalization.Tests/IncidentTimeline.Normalization.Tests.csproj" />
     <Project Path="tests/IncidentTimeline.Reconstruction.Tests/IncidentTimeline.Reconstruction.Tests.csproj" />
