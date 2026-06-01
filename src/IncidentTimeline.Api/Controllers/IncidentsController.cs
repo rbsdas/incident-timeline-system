@@ -27,6 +27,15 @@ public class IncidentsController(IReconstructionService reconstructionService) :
         return Ok(response);
     }
 
+    [HttpGet("{incidentId}")]
+    public async Task<IActionResult> GetIncident(string incidentId, CancellationToken cancellationToken)
+    {
+        var response = await reconstructionService.GetIncidentAsync(incidentId, cancellationToken);
+        if (response is null)
+            return NotFound(new { error = $"Incident '{incidentId}' not found." });
+        return Ok(response);
+    }
+
     [HttpGet("{incidentId}/events")]
     public async Task<IActionResult> GetEvents(
         string incidentId,

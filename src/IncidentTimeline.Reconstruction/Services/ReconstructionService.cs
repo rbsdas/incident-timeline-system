@@ -66,6 +66,40 @@ public class ReconstructionService(
         };
     }
 
+    public async Task<ReconstructResponse?> GetIncidentAsync(
+        string incidentId,
+        CancellationToken cancellationToken = default)
+    {
+        var incident = await incidentRepository.GetByIncidentIdAsync(incidentId, cancellationToken);
+        if (incident is null) return null;
+
+        var services = incident.Services.Count > 0 ? (IReadOnlyList<string>)incident.Services : null;
+        var events = await eventQueryRepository.GetByWindowAsync(
+            incident.Window.From,
+            incident.Window.To,
+            services,
+            cancellationToken);
+
+        return new ReconstructResponse
+        {
+            IncidentId = incident.IncidentId,
+            Window = new ReconstructWindowDto
+            {
+                From = incident.Window.From.ToString("O"),
+                To = incident.Window.To.ToString("O")
+            },
+            Services = incident.Services,
+            EventCount = events.Count,
+            AnomalyCount = events.Count(e => e.Anomaly == true),
+            DiscoveredBy = incident.DiscoveredBy,
+            Severity = incident.Severity,
+            Notes = incident.Notes,
+            CreatedAt = incident.CreatedAt,
+            UpdatedAt = incident.UpdatedAt,
+            Timeline = events.Select(ToTimelineItem).ToList()
+        };
+    }
+
     public async Task<IncidentEventsResult?> GetEventsForIncidentAsync(
         string incidentId,
         string? typeFilter,
