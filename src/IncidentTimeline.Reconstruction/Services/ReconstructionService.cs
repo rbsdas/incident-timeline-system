@@ -1,0 +1,115 @@
+using System.Globalization;
+using IncidentTimeline.Core.Models;
+using IncidentTimeline.Reconstruction.Dtos;
+using IncidentTimeline.Reconstruction.Repositories;
+
+namespace IncidentTimeline.Reconstruction.Services;
+
+public class ReconstructionService(
+    IEventQueryRepository eventQueryRepository,
+    IIncidentRepository incidentRepository) : IReconstructionService
+{
+    public async Task<ReconstructResponse> ReconstructAsync(
+        ReconstructRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        var from = ParseUtc(request.Window.From);
+        var to = ParseUtc(request.Window.To);
+        var services = request.Services is { Count: > 0 } ? request.Services.AsReadOnly() : null;
+
+        var events = await eventQueryRepository.GetByWindowAsync(from, to, services, cancellationToken);
+
+        var eventCount = events.Count;
+        var anomalyCount = events.Count(e => e.Anomaly == true);
+
+        var now = DateTime.UtcNow;
+        var isNew = string.IsNullOrWhiteSpace(request.IncidentId);
+        var incidentId = isNew ? Guid.NewGuid().ToString("N") : request.IncidentId!;
+
+        // Load existing to preserve createdAt and MongoDB _id on update
+        Incident? existing = isNew ? null : await incidentRepository.GetByIncidentIdAsync(incidentId, cancellationToken);
+
+        var incident = new Incident
+        {
+            Id = existing?.Id,
+            IncidentId = incidentId,
+            Window = new IncidentWindow { From = from, To = to },
+            Services = services?.ToList() ?? [],
+            EventCount = eventCount,
+            AnomalyCount = anomalyCount,
+            DiscoveredBy = request.DiscoveredBy,
+            Severity = request.Severity,
+            Notes = request.Notes,
+            CreatedAt = existing?.CreatedAt ?? now,
+            UpdatedAt = now
+        };
+
+        await incidentRepository.UpsertAsync(incident, cancellationToken);
+
+        return new ReconstructResponse
+        {
+            IncidentId = incidentId,
+            Window = new ReconstructWindowDto
+            {
+                From = from.ToString("O"),
+                To = to.ToString("O")
+            },
+            Services = incident.Services,
+            EventCount = eventCount,
+            AnomalyCount = anomalyCount,
+            DiscoveredBy = request.DiscoveredBy,
+            Severity = request.Severity,
+            Notes = request.Notes,
+            CreatedAt = incident.CreatedAt,
+            UpdatedAt = incident.UpdatedAt,
+            Timeline = events.Select(ToTimelineItem).ToList()
+        };
+    }
+
+    public async Task<IncidentEventsResult?> GetEventsForIncidentAsync(
+        string incidentId,
+        string? typeFilter,
+        bool? anomalyFilter,
+        CancellationToken cancellationToken = default)
+    {
+        var incident = await incidentRepository.GetByIncidentIdAsync(incidentId, cancellationToken);
+        if (incident is null) return null;
+
+        var services = incident.Services.Count > 0 ? (IReadOnlyList<string>)incident.Services : null;
+        var events = await eventQueryRepository.GetByWindowAsync(
+            incident.Window.From,
+            incident.Window.To,
+            services,
+            cancellationToken);
+
+        var filtered = events.AsEnumerable();
+        if (typeFilter is not null)
+            filtered = filtered.Where(e => e.Type == typeFilter.ToLowerInvariant());
+        if (anomalyFilter.HasValue)
+            filtered = filtered.Where(e => e.Anomaly == anomalyFilter.Value);
+
+        var result = filtered.ToList();
+        return new IncidentEventsResult
+        {
+            Events = result.Select(ToTimelineItem).ToList(),
+            Total = result.Count
+        };
+    }
+
+    private static DateTime ParseUtc(string value)
+    {
+        var dt = DateTime.Parse(value, null, DateTimeStyles.RoundtripKind);
+        return dt.Kind == DateTimeKind.Utc ? dt : dt.ToUniversalTime();
+    }
+
+    private static EventTimelineItem ToTimelineItem(IncidentEvent e) => new()
+    {
+        Id = e.Id,
+        Timestamp = e.Timestamp,
+        Source = e.Source,
+        Service = e.Service,
+        Type = e.Type,
+        Message = e.Message,
+        Anomaly = e.Anomaly
+    };
+}
