@@ -2,6 +2,7 @@ using System.Globalization;
 using IncidentTimeline.Core.Models;
 using IncidentTimeline.Reconstruction.Dtos;
 using IncidentTimeline.Reconstruction.Repositories;
+using MongoDB.Bson;
 
 namespace IncidentTimeline.Reconstruction.Services;
 
@@ -31,7 +32,7 @@ public class ReconstructionService(
 
         var incident = new Incident
         {
-            Id = existing?.Id,
+            Id = existing?.Id ?? ObjectId.GenerateNewId().ToString(),
             IncidentId = incidentId,
             Window = new IncidentWindow { From = from, To = to },
             Services = services?.ToList() ?? [],
