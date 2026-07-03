@@ -15,11 +15,11 @@
 
 ### 🟡 Resolve before MVP
 - [ ] **E** — Add `GET /incidents` list endpoint to spec (day-one usability).
-- [ ] **F** — Define LLM failure response: `ai: { "mode": "unavailable" }` not `ai: null`.
-- [ ] **G** — Add `eventId` to `triggerEvent` in the MVP `ai` response schema.
-- [ ] **H** — Distinguish `ai: null` (not invoked) from `ai.mode: "unavailable"` (failed).
+- [x] **F** — Define LLM failure response: `ai: { "mode": "unavailable" }` not `ai: null`. → resolved: `ai.mode` is a 3-state enum (`confident`/`humble`/`unavailable`); see `design_document.md` §8.
+- [x] **G** — Add `eventId` to `triggerEvent` in the MVP `ai` response schema. → resolved, see `design_document.md` §8.
+- [x] **H** — Distinguish `ai: null` (not invoked) from `ai.mode: "unavailable"` (failed). → resolved together with F.
 - [ ] **I** — Add `maxItems: 1000` cap and 413 response to ingest endpoint spec.
-- [ ] **D** — LLM context window strategy for large timelines (truncation / anomaly-only / chunked summarization). Decide before Feature 10.
+- [x] **D** — LLM context window strategy for large timelines. → resolved: no chunking/map-reduce at MVP, simple config-driven cap (`maxEventsForAnalysis`) prioritizing anomalous events, truncation reported. Chunked/hierarchical summarization deferred to Scaling Phase 1. See `design_document.md` §9.
 - [ ] **O** — Define typed exceptions or result type for `IEventSourceConnector` (502 vs 504 distinction).
 - [ ] **P** — Add `PATCH /incidents/{id}` for metadata-only updates (severity, notes, discoveredBy).
 - [ ] **Q** — Add `DELETE /incidents/{id}` to spec.
@@ -81,6 +81,32 @@
 
 ---
 
+### 6. Additional Pull Connectors — SQL / Generic Log-Table Source
+**Action at:** Scaling Phase 1+ (opportunistic, no committed timeline)
+**Current thinking:** `IEventSourceConnector` exists to make new connector types cheap. A generic SQL (or NoSQL) log-table connector — for teams that already write structured logs into a database table with a known shape — validates that cheaply, same "no pipeline changes" fit as Mongo and Elasticsearch. Revisit when a concrete team/data shape justifies it; not scheduled.
+
+---
+
+### 7. Queue Broker Integration (RabbitMQ / Azure Service Bus) — Not a Connector
+**Action at:** Post Scaling Phase (deprioritized)
+**Why it's parked, not scheduled:** Message brokers have no historical record to pull from — `IEventSourceConnector.PullEventsAsync(window, ...)` assumes a source queryable for a past time window, which a live broker isn't. Real integration would require a dedicated background poller/producer (e.g. `RabbitMQPoller`) that continuously samples the broker and pushes events through the existing `/events/ingest` path — not an `IEventSourceConnector` implementation. Architecturally a different feature wearing a similar name, with lower payoff than extending the connector family (doesn't validate or reuse the pull abstraction). Do only if real-broker integration becomes a priority independent of the connector pattern.
+
+---
+
+### 8. Proactive Incident Detection ("Candidate Detection") — Deferred, APM-Adjacent
+**Action at:** Not scheduled — explicitly out of scope unless a deliberate product pivot toward APM/monitoring
+**Distinct from:** Event-level anomaly flagging (Scaling Phase 1, Feature 17), which flags individual events as statistically unusual. Candidate detection means proactively noticing that a *cluster* of recent activity across services looks like an emerging incident — "something looks wrong, here's a candidate window" — without a human already suspecting something and providing a window.
+
+**What it would require, if pursued:**
+- A paradigm shift from request-triggered reconstruction to a continuously-running background process (a periodic batch job scanning a rolling window is the natural fit — not full event streaming).
+- Correlation logic can reuse the existing dual-mode confidence-gate thresholds (1+ deployment event, 15+ events, 2+ sources, 30-minute correlation window) as the candidate trigger — running the same rule set proactively instead of only at reconstruct time.
+- Should **not** auto-create real incident records — needs a separate, lightweight "candidate suggestion" surface (e.g. `GET /incidents/candidates`) so the existing incident lifecycle invariant (incidents are created only via explicit reconstruct) stays intact.
+- Needs a delivery/notification mechanism (webhook, email, Slack) — detection without a way for a human to learn about it isn't useful in practice. Net-new integration surface, not currently scoped anywhere.
+
+**Product/strategic note:** This capability sits squarely in APM/monitoring territory (Datadog, New Relic, Grafana) — a far more crowded market than "reconstruction/analysis once an incident is already suspected," which is the differentiated niche the product brief targets (teams *without* full APM platforms). Revisit only as a deliberate expansion of positioning, not as an incidental consequence of reusing existing threshold logic.
+
+---
+
 ## ✅ Locked Decisions
 
 | Decision | Choice | Rationale |
@@ -88,12 +114,15 @@
 | Backend | ASP.NET Core (.NET) | Primary stack, REST API + pipeline |
 | Operational DB | MongoDB Community (Docker) | Free, self-hosted, document model fits event storage |
 | Vector DB | Qdrant (Docker) | Free, self-hosted, purpose-built, Python-native SDK for future extraction |
-| AI Provider | Anthropic SDK | Dev velocity, large context window for log summarization, behind IIncidentAIService |
+| AI Provider | Anthropic SDK — Claude Sonnet 5 | Bounded structured-generation task over a small ordered timeline; near-Opus quality at much lower cost; swappable to Opus with a one-class change behind IIncidentAIService |
 | Deployment | Docker / docker-compose | Self-hosted, no vendor lock-in |
 | Auth (MVP) | API key | Sufficient threat model at MVP, YAGNI on JWT |
 | Frontend | React (Scaling Phase 1) | More marketable than Blazor, API-first until then |
 | POC sources | Logs + Deployment events | Most common incident trigger pair |
-| MVP sources | + Queue depth metrics | Completes the deploy → queue → downstream triangle |
+| MVP sources | + Queue events (error/poison messages, not a depth metric) | Completes the deploy → queue → downstream triangle; discrete-event shape fits existing schema, no numeric field needed yet |
+| MVP pull connectors | MongoDB (architecture proof) + Elasticsearch (real prod log store) | Push-only isn't practical for real teams; ES matches what the target audience actually runs |
+| Pull connector persistence | Pulled events written through the normal ingestion pipeline (dedup included) before reconstruction | Preserves the re-query-by-window invariant identically for push and pull |
+| Incident context retrieval (MVP) | `IIncidentContextRetriever` — static curated corpus, no vector DB | Architecture seam for RAG without Qdrant/embedding infra at MVP; swaps to vector search at Scaling Phase 1 with no call-site changes |
 | LLM call location | .NET (not Python microservice) | YAGNI — extract to Python at Scaling Phase 2 |
 | Timeline storage | Never embedded in incident document | Assembled at query time from events collection — avoids 16MB limit |
 | Event-to-incident relationship | Re-query by window at read time | Events immutable, window mutable, no stale tags |
@@ -142,6 +171,6 @@ All conditions must be met for confident mode. Any failure → humble mode.
 | Stage | Focus | Duration |
 |-------|-------|----------|
 | POC | Ingest → normalize → reconstruct → REST API. 2 sources. No AI, no auth. | 2 weeks |
-| MVP | 3rd source (queue), AI layer (Anthropic), dual-mode, sanitization, API key auth | 2 weeks |
+| MVP | 3rd source (queue events), pull connectors (Mongo + Elasticsearch), AI layer (Sonnet 5, static context retriever), dual-mode, sanitization, API key auth | 2 weeks |
 | Scaling 1 | Qdrant, embeddings, RAG, rule-based anomaly detection, React dashboard | 2 weeks |
 | Scaling 2+ | Python microservice extraction, fine-tuned model, Azure deployment | TBD |

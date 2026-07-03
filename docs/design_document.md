@@ -115,9 +115,11 @@ timeline to the LLM — the compiler enforces the sanitization step.
 
 Call sequence at MVP:
 ```
-ReconstructedTimeline timeline = _reconstructionService.Reconstruct(window);
-SanitizedTimeline sanitized    = _sanitizationService.Sanitize(timeline);
-AIResult ai                    = await _aiService.AnalyzeAsync(sanitized, ct);
+ReconstructedTimeline timeline  = _reconstructionService.Reconstruct(window);
+SanitizedTimeline sanitized     = _sanitizationService.Sanitize(timeline);
+IEnumerable<ReferenceIncident> context =
+    await _contextRetriever.GetRelevantContextAsync(sanitized, ct);
+AIResult ai                     = await _aiService.AnalyzeAsync(sanitized, context, ct);
 ```
 
 At POC: passive stub — logs what it would strip, no real scrubbing. Registered
@@ -125,6 +127,29 @@ via DI so the interface and call site are real from day one. At MVP: replaced
 with full PII scrubbing implementation — no call-site changes needed.
 Positioned as a product feature — enterprise customers require data residency
 guarantees.
+
+### IIncidentContextRetriever
+Abstracts retrieval of reference context (similar past incidents) injected
+into the LLM prompt alongside the current sanitized timeline. Same
+stub-now/full-later pattern as `ISanitizationService`:
+
+```csharp
+Task<IEnumerable<ReferenceIncident>> GetRelevantContextAsync(
+    SanitizedTimeline timeline, CancellationToken ct = default);
+```
+
+**MVP:** `StaticIncidentContextRetriever` — a small hand-curated corpus
+(5-6 entries: the seed scenario plus a few summaries informed by public
+postmortems), matched heuristically by service/type overlap with the current
+timeline. No vector DB, no embeddings.
+
+**Scaling Phase 1:** `VectorIncidentContextRetriever` — swaps in Qdrant-backed
+similarity search over embedded past incidents. Pure DI registration swap;
+the call site above never changes. The `ReferenceIncident` DTO
+(`IncidentId`, `Summary`, `Similarity?`) is deliberately shaped now to already
+look like a real matched-incident result, so the Phase 1 swap doesn't also
+force a DTO redesign. Getting incidents *into* Qdrant is separate, new
+write-path work (Feature 15) — not implied by this interface swap.
 
 ---
 
@@ -144,6 +169,15 @@ anomalous at ingestion time — that is what the system surfaces. The ingestion
 DTO must treat `anomaly` as optional and ignore it if absent. System-assigned
 anomaly flagging belongs on the normalized event record written by the
 pipeline, not on the ingestion DTO.
+
+**`queue` source semantics (MVP):** `queue` events represent discrete
+error/poison-message occurrences (e.g. dead-letter queue entries) — not a
+numeric depth metric. They fit the existing schema as-is (`type: "error"`,
+`message`: human-readable summary). No numeric `value` field has been added
+to the schema — there is no current producer for one (RabbitMQ/queue-depth
+polling is deferred; see `dev_notes.md` Parked Item 7). Since events are not
+schema-enforced by MongoDB, adding a numeric field later costs nothing and
+isn't worth doing speculatively now.
 
 **`message` field rule:** `message` must be a human-readable summary only —
 not a raw stack trace or extended error dump. The `message` field is part of
@@ -372,7 +406,7 @@ Supports query parameter filters:
     "end":   "2024-03-15T14:25:00Z"
   },
   "connector": {
-    "type": "mongodb",              // first implementation
+    "type": "mongodb",              // "mongodb" | "elasticsearch"
     "collection": "app-logs"        // optional, defaults to configured default
   },
   "services": ["payment-api"],
@@ -388,11 +422,39 @@ structure regardless of ingestion mode.
 Error responses include `502` (connector unreachable) and `504` (connector
 pull timed out) in addition to standard `400`/`404`.
 
+**Persistence:** events fetched by a connector are written through the normal
+ingestion pipeline (dedup index included) into the `events` collection
+*before* reconstruction runs — identical treatment to pushed events. This
+preserves the re-query-by-window invariant identically for both ingestion
+paths: a window update on a pull-sourced incident re-fetches from the local
+`events` collection exactly like a push-sourced one. `ingested`/
+`duplicatesDropped` counts are not part of the reconstruct response (that's
+`/events/ingest`-only) — the write-through happens silently; only
+`eventCount`/`anomalyCount` surface here.
+
+**MVP connector implementations:**
+- **MongoDB** — reads from a second Mongo collection. Proves the pull
+  abstraction is generic; not itself a production data source (the app
+  doesn't otherwise keep an external Mongo collection of its own events).
+- **Elasticsearch** — reads from a real production log store (e.g. a
+  Serilog/NLog → Elasticsearch sink), which is what the target audience
+  actually runs. Requires field-mapping from ES's native log document shape
+  (`@timestamp`, `Level`, `Properties.Service`, …) into the event schema
+  before normalization/dedup. Deferrable to Scaling Phase 1 if MVP time-boxing
+  requires it, but currently planned as a distinct MVP feature.
+
 ---
 
 ### AI response fields (MVP+)
 
+`ai.mode` is a three-state enum: `confident` | `humble` | `unavailable`.
+`ai: null` means the AI layer was never invoked for this incident.
+`ai: { "mode": "unavailable", ... }` means it was invoked but failed
+(API error, timeout, rate limit) — these two are deliberately distinct so a
+caller can tell "not analyzed yet" from "analysis attempted and failed."
+
 ```json
+// Confident mode
 "ai": {
   "mode": "confident",
   "summary": "A deployment of payment-api at 14:03 triggered a queue depth spike...",
@@ -402,6 +464,7 @@ pull timed out) in addition to standard `400`/`404`.
       "confidence": "high",
       "description": "Deployment v2.4.1 introduced a connection pool misconfiguration.",
       "triggerEvent": {
+        "eventId": "evt-001",
         "timestamp": "2024-03-15T14:03:00Z",
         "service": "payment-api",
         "type": "deploy_start"
@@ -410,6 +473,18 @@ pull timed out) in addition to standard `400`/`404`.
   ]
 }
 ```
+
+```json
+// Unavailable mode — invoked but failed
+"ai": {
+  "mode": "unavailable",
+  "reason": "LLM request timed out after 3 retries"
+}
+```
+
+`eventId` on `triggerEvent` lets a caller deep-link straight to the specific
+event via `GET /incidents/{id}/events` instead of re-matching by
+timestamp+service+type.
 
 ---
 
@@ -422,6 +497,39 @@ responsible for: event summarization, root cause hypothesis generation
 (ranked, framed as suggestions not conclusions), signal clustering, and
 anomaly flagging.
 
+**Model:** Claude Sonnet 5 via the Anthropic SDK, behind `IIncidentAIService`.
+Root cause hypothesis generation here is a bounded, single-shot structured
+generation task over a small, already-ordered timeline — not open-ended
+multi-step reasoning — so Sonnet 5 reaches near-Opus quality at a fraction of
+the cost. Swappable to Opus with a one-class change if quality doesn't hold up
+against real incidents. Use `output_config.format` (structured outputs) to
+enforce the `ai` response schema directly rather than parsing free text.
+
+**Reference context:** `IIncidentContextRetriever` supplies similar-incident
+context to inject into the prompt alongside the timeline (see §4). At MVP
+this is a small static/curated corpus, not the model's own knowledge — it
+does not replace the dual-mode gate below, which remains the authoritative
+signal-quality check regardless of what reference context is found.
+
+**Why RAG isn't a prerequisite for safe output at MVP:** the risk of an LLM
+producing confident-sounding output from insufficient data is addressed by
+two things that already exist independent of retrieval — the dual-mode gate
+below (which prevents confident-mode analysis from running at all when
+in-incident signal is thin) and the deterministic reconstruction pipeline
+(which hands the LLM an already-ordered, sanitized narrative rather than raw
+scattered logs). Retrieval augmentation improves hypothesis quality via
+precedent later; it is not what prevents garbage output now.
+
+**Context window strategy (large timelines):** no chunking or map-reduce
+summarization at MVP — real incident volumes are expected to stay well within
+Sonnet 5's context window. Instead, a simple config-driven cap
+(`maxEventsForAnalysis`, e.g. 500) truncates oversized windows, prioritizing
+anomalous events and reporting a truncation count (e.g.
+`truncatedEventCount`) so the model doesn't silently reason over an
+incomplete picture without flagging it. Chunked/hierarchical summarization is
+deferred to Scaling Phase 1, where it pairs naturally with the RAG work
+already planned there.
+
 ### Dual-mode runtime behaviour
 
 | Mode | Trigger (all conditions required) | Behaviour |
@@ -429,10 +537,11 @@ anomaly flagging.
 | **Confident** | 1+ deployment event; 15+ events; 2+ sources; within 30-min correlation window | Root cause hypothesis with explicit reasoning |
 | **Humble** | Any condition fails | States what is missing; surfaces most anomalous event; never guesses |
 
-All thresholds are configurable via environment/config. Humble mode is as
-important as confident mode — a system that always produces an answer
-regardless of signal quality creates false confidence at exactly the wrong
-moment.
+All thresholds are configurable via environment/config, and are evaluated in
+.NET *before* the LLM call — the gate itself never involves the model.
+Humble mode is as important as confident mode — a system that always
+produces an answer regardless of signal quality creates false confidence at
+exactly the wrong moment.
 
 ---
 
@@ -490,15 +599,24 @@ Goal: production-ready and genuinely useful.
 
 | # | Feature | Days |
 |---|---------|------|
-| 7 | Queue depth as third source | 1.5 |
-| 8 | `IEventSourceConnector` interface + MongoDB pull connector | 1.5 |
+| 7 | Queue as third source — error/poison-message events (not a depth metric) | 1.5 |
+| 8 | `IEventSourceConnector` interface + MongoDB pull connector (architecture proof) | 1.5 |
+| 8b | `IEventSourceConnector` — Elasticsearch connector (real prod log store; deferrable to Scaling 1) | 1 |
 | 9 | `ISanitizationService` — full PII scrubbing | 1.5 |
-| 10 | LLM integration — Anthropic SDK, `IIncidentAIService` | 2 |
+| 10 | LLM integration — Anthropic SDK (Claude Sonnet 5), `IIncidentAIService` | 2 |
+| 10b | `IIncidentContextRetriever` — static curated context corpus | 0.5 |
 | 11 | Dual-mode AI behaviour — configurable signal quality evaluation | 1.5 |
-| 12 | API response schema — deterministic/AI field separation, `mode` field | 1 |
+| 12 | API response schema — deterministic/AI field separation, `mode` field (3-state incl. `unavailable`) | 1 |
 | 13 | API key authentication — `X-Api-Key` header | 0.5 |
+| — | Integration test project (`IncidentTimeline.IntegrationTests`) — real MongoDB via docker-compose | 1 |
 | — | Buffer | 2 |
-| — | **Total** | **9.5 + 2 ≈ 10 days** |
+| — | **Total** | **12.5 + 2 ≈ 14.5 days** |
+
+Features 8b and 10b are new additions beyond the original MVP scope (see
+`dev_notes.md` for the reasoning behind each). If the time-box is tight,
+Feature 8b (Elasticsearch) is the one to defer to Scaling Phase 1 —
+Feature 10b (context retriever interface) is cheap and worth keeping since it
+sets up the Scaling Phase 1 RAG swap cleanly.
 
 ### Scaling Phase 1 — 2 weeks
 
@@ -506,7 +624,7 @@ Goal: production-ready and genuinely useful.
 |---|---------|------|
 | 14 | Qdrant container — docker-compose, embedding schema, .NET client | 1 |
 | 15 | Embedding pipeline — generate + store vector embeddings | 2 |
-| 16 | RAG integration — retrieve similar incidents, inject into LLM prompt | 2 |
+| 16 | RAG integration — swap `IIncidentContextRetriever`'s implementation to Qdrant-backed vector search (DI registration change only; no call-site changes) | 2 |
 | 17 | Rule-based anomaly detection — statistical flagging, configurable thresholds | 1.5 |
 | 18 | React dashboard — read-only incident viewer, deterministic/AI separation | 1.5 |
 | — | Buffer | 2 |
@@ -552,7 +670,8 @@ In production ingestion it is optional and ignored if absent.
 ├── tests/
 │   ├── IncidentTimeline.Ingestion.Tests/
 │   ├── IncidentTimeline.Normalization.Tests/
-│   └── IncidentTimeline.Reconstruction.Tests/
+│   ├── IncidentTimeline.Reconstruction.Tests/
+│   └── IncidentTimeline.IntegrationTests/   (MVP — real MongoDB via docker-compose)
 ├── seed/
 │   └── seed_events.json
 ├── docs/
