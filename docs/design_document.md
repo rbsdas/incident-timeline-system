@@ -406,7 +406,7 @@ Supports query parameter filters:
     "end":   "2024-03-15T14:25:00Z"
   },
   "connector": {
-    "type": "mongodb",              // "mongodb" | "elasticsearch"
+    "type": "mongodb",              // "mongodb" | "file"
     "collection": "app-logs"        // optional, defaults to configured default
   },
   "services": ["payment-api"],
@@ -436,12 +436,23 @@ paths: a window update on a pull-sourced incident re-fetches from the local
 - **MongoDB** — reads from a second Mongo collection. Proves the pull
   abstraction is generic; not itself a production data source (the app
   doesn't otherwise keep an external Mongo collection of its own events).
-- **Elasticsearch** — reads from a real production log store (e.g. a
-  Serilog/NLog → Elasticsearch sink), which is what the target audience
-  actually runs. Requires field-mapping from ES's native log document shape
-  (`@timestamp`, `Level`, `Properties.Service`, …) into the event schema
-  before normalization/dedup. Deferrable to Scaling Phase 1 if MVP time-boxing
-  requires it, but currently planned as a distinct MVP feature.
+- **File/directory** — reads JSON-lines (or similar) files from a configured
+  path, parsed via a mapping-profile layer into the event schema. No live
+  infrastructure or credentials required from a design partner — they can
+  hand over static exports instead of granting API/DB access. Also doubles as
+  the test-fixture mechanism (the seed dataset is already a file). Reading
+  raw files with no query engine (full-scan + filter rather than a native
+  time-range query) is architecturally distinct enough from MongoDB's
+  query-based pull to meaningfully stress-test the shared connector machinery
+  — mapping profiles, the `ConnectorException` hierarchy, and the
+  window-filter contract — that later connectors (Elasticsearch, SQL Server,
+  Seq, etc.) will reuse cheaply. See `dev_notes.md` for the full deferred
+  connector landscape and why Elasticsearch/SQL Server were moved out of MVP.
+
+Windows Event Log support, if added later, should be a **File-connector
+format** (parsing exported `.evtx` files) rather than a live connector — a
+live `EventLogReader` connector requires a Windows host, which conflicts with
+the Linux Docker deployment model.
 
 ---
 
@@ -557,6 +568,13 @@ applies to POC, MVP, Scaling, and all future components.
 - Integration tests: real MongoDB instance via docker-compose
 - Tests are written alongside the feature, never after
 - No component implementation is generated without its test project
+- Integration test *cases* are threaded into whichever feature they verify
+  (e.g. dedup and connector-persistence cases land with the connector work,
+  the window-update invariant lands with the incident-record work) — the
+  `IncidentTimeline.IntegrationTests` project provides the shared harness
+  (docker-compose Mongo, base fixtures), it is not itself where test-writing
+  effort is scoped. A feature's day estimate includes writing its own
+  integration test cases, not just its unit tests.
 
 **Framework:** xUnit
 
@@ -600,23 +618,25 @@ Goal: production-ready and genuinely useful.
 | # | Feature | Days |
 |---|---------|------|
 | 7 | Queue as third source — error/poison-message events (not a depth metric) | 1.5 |
-| 8 | `IEventSourceConnector` interface + MongoDB pull connector (architecture proof) | 1.5 |
-| 8b | `IEventSourceConnector` — Elasticsearch connector (real prod log store; deferrable to Scaling 1) | 1 |
+| 8 | `IEventSourceConnector` interface + MongoDB pull connector (architecture proof); includes dedup/persistence integration test cases | 2 |
+| 8b | `IEventSourceConnector` — File/directory connector + mapping-profile layer (no live infra needed; doubles as test-fixture mechanism) | 1.5 |
 | 9 | `ISanitizationService` — full PII scrubbing | 1.5 |
 | 10 | LLM integration — Anthropic SDK (Claude Sonnet 5), `IIncidentAIService` | 2 |
 | 10b | `IIncidentContextRetriever` — static curated context corpus | 0.5 |
 | 11 | Dual-mode AI behaviour — configurable signal quality evaluation | 1.5 |
-| 12 | API response schema — deterministic/AI field separation, `mode` field (3-state incl. `unavailable`) | 1 |
+| 12 | API response schema — deterministic/AI field separation, `mode` field (3-state incl. `unavailable`); includes window-update invariant test for pull-sourced incidents | 1 |
 | 13 | API key authentication — `X-Api-Key` header | 0.5 |
-| — | Integration test project (`IncidentTimeline.IntegrationTests`) — real MongoDB via docker-compose | 1 |
+| — | Integration test harness scaffold (`IncidentTimeline.IntegrationTests` — docker-compose Mongo, base fixtures only; feature-level test cases are counted within each feature above, not here) | 0.5 |
 | — | Buffer | 2 |
 | — | **Total** | **12.5 + 2 ≈ 14.5 days** |
 
 Features 8b and 10b are new additions beyond the original MVP scope (see
-`dev_notes.md` for the reasoning behind each). If the time-box is tight,
-Feature 8b (Elasticsearch) is the one to defer to Scaling Phase 1 —
-Feature 10b (context retriever interface) is cheap and worth keeping since it
-sets up the Scaling Phase 1 RAG swap cleanly.
+`dev_notes.md` for the reasoning behind each). Elasticsearch and SQL Server
+were both considered as the MVP's second/third connector and explicitly
+deferred — see `dev_notes.md`'s connector landscape entry for the full
+reasoning and candidate list. Which connector comes after File is
+deliberately left undecided, to be chosen post-MVP once real usage data
+exists rather than from ICP analysis alone.
 
 ### Scaling Phase 1 — 2 weeks
 

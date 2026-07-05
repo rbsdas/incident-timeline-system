@@ -81,19 +81,40 @@
 
 ---
 
-### 6. Additional Pull Connectors — SQL / Generic Log-Table Source
-**Action at:** Scaling Phase 1+ (opportunistic, no committed timeline)
-**Current thinking:** `IEventSourceConnector` exists to make new connector types cheap. A generic SQL (or NoSQL) log-table connector — for teams that already write structured logs into a database table with a known shape — validates that cheaply, same "no pipeline changes" fit as Mongo and Elasticsearch. Revisit when a concrete team/data shape justifies it; not scheduled.
+### 6. Connector Expansion — Full Candidate Landscape (Post-MVP, Priority Order Undecided)
+**Action at:** Scaling Phase 1+ — **which connector comes after File is deliberately left undecided.** ICP analysis got the MVP picks (Mongo + File) right, but which connector matters most *next* should be informed by real design-partner usage once the MVP ships, not decided speculatively now. This entry is reference material for that future decision, not a commitment.
+
+**Why Elasticsearch and SQL Server were both considered and moved out of MVP:** Elasticsearch requires a team to already run a dedicated log-aggregation stack — heavier infra than the "no mature observability" ICP typically has. SQL Server is the better long-term ICP fit (many teams already log to a plain database table via NLog/Serilog database targets) and was the closest call, but was cut for MVP because (a) File already stress-tests the shared connector machinery (mapping profiles, `ConnectorException` hierarchy, window-filter contract) in a materially different way than Mongo — read-and-filter with no query engine, vs. Mongo's native queries — so genericity is reasonably proven with two connectors, and (b) per the "cost drops after connector #3" principle, deferring SQL Server costs little since Mongo + File will already have built the machinery it needs.
+
+**Full candidate landscape, grouped by ICP fit and architectural cost:**
+
+**Tier 1 — strong ICP fit, low-to-medium cost:**
+- **SQL Server** — Serilog `MSSqlServer` sink, NLog database target, custom log tables are extremely common in this segment. Closest call for MVP inclusion; likely first pick once real usage data exists, but not committed.
+- **Windows Event Log** — on-brand for .NET/Windows shops, but a live `EventLogReader` connector requires a Windows host, conflicting with the Linux Docker deployment. Should be a **File-connector format** (parsing exported `.evtx` files) rather than a separate live connector, if ever added.
+
+**Tier 2 — queue infrastructure, matches the product brief's named stack (Azure Service Bus, RabbitMQ, NServiceBus):**
+- **NServiceBus ServiceControl** — exposes error-queue/audit data via HTTP API. Unlike raw RabbitMQ, ServiceControl is *built* to retain audit/error history, so it doesn't have the staleness problem below. Niche, but teams that have it match the ICP precisely — likely the best queue-related pick when it's time to add one, and effectively supersedes the need for a custom `RabbitMQPoller` for NServiceBus users specifically.
+- **RabbitMQ Management API** — exposes queue depth, consumer counts, connection churn. **Correction to an earlier framing:** this is not "clean window semantics" — the Management API's built-in stats retention is a short rolling window (minutes, not days), so it's usable for very recent incidents only, not general retrospective investigation. Real historical queue-depth tracking would still need a dedicated poller/producer (see below), not an `IEventSourceConnector`.
+- **Azure Service Bus** — queue depth via Azure Monitor metrics API. Requires Entra ID auth. Parked alongside other Azure-specific work — the product is deliberately avoiding Azure-dependent connectors early to keep the barrier to entry low for a broad audience.
+
+**Tier 3 — existing observability tools, weaker ICP fit but real market pull:**
+- **Seq** — disproportionately popular in exactly this segment (small .NET teams, Serilog users, free single-user tier). Clean HTTP API. Likely a strong early Scaling Phase 1 pick alongside SQL Server.
+- **Elasticsearch** — real prod log store fit, but heavier infra commitment than the ICP typically has (see above). Deferred.
+- **Application Insights / Azure Log Analytics (KQL)** — strong .NET affinity and genuinely good technical fit (real time-indexed store), but requires Azure auth — parked alongside Azure Service Bus for the same reason.
+- **Loki/Grafana** — fine API (LogQL range queries), but teams running Loki typically already have Grafana dashboards, i.e. more observability sophistication than the ICP usually has. Weakest fit in this tier.
+
+**Tier 4 — deployment signal sources (the `deployment` source currently arrives only by push):**
+- **GitHub Actions API** — workflow runs in a time window map directly to `deploy_start`/`deploy_complete`. Cheap, high demo value, broadest non-Azure reach — the pick if only one deployment-signal connector gets built.
+- **Azure DevOps Pipelines API** — same idea, common in .NET enterprises, lower priority than GitHub Actions for reach.
+- **Octopus Deploy API** — smaller market, but pure deployment semantics, trivial mapping.
+
+**Cross-cutting notes carried forward from this analysis:**
+- Every connector after Mongo + File reuses the same shared machinery (mapping profiles, `ConnectorException` hierarchy, window-filter contract) — marginal cost drops sharply once that exists.
+- The `connector.type` enum on `POST /incidents/reconstruct/pull` grows with each addition, but the endpoint itself never changes — the property the design document promised.
 
 ---
 
-### 7. Queue Broker Integration (RabbitMQ / Azure Service Bus) — Not a Connector
-**Action at:** Post Scaling Phase (deprioritized)
-**Why it's parked, not scheduled:** Message brokers have no historical record to pull from — `IEventSourceConnector.PullEventsAsync(window, ...)` assumes a source queryable for a past time window, which a live broker isn't. Real integration would require a dedicated background poller/producer (e.g. `RabbitMQPoller`) that continuously samples the broker and pushes events through the existing `/events/ingest` path — not an `IEventSourceConnector` implementation. Architecturally a different feature wearing a similar name, with lower payoff than extending the connector family (doesn't validate or reuse the pull abstraction). Do only if real-broker integration becomes a priority independent of the connector pattern.
-
----
-
-### 8. Proactive Incident Detection ("Candidate Detection") — Deferred, APM-Adjacent
+### 7. Proactive Incident Detection ("Candidate Detection") — Deferred, APM-Adjacent
 **Action at:** Not scheduled — explicitly out of scope unless a deliberate product pivot toward APM/monitoring
 **Distinct from:** Event-level anomaly flagging (Scaling Phase 1, Feature 17), which flags individual events as statistically unusual. Candidate detection means proactively noticing that a *cluster* of recent activity across services looks like an emerging incident — "something looks wrong, here's a candidate window" — without a human already suspecting something and providing a window.
 
@@ -120,7 +141,7 @@
 | Frontend | React (Scaling Phase 1) | More marketable than Blazor, API-first until then |
 | POC sources | Logs + Deployment events | Most common incident trigger pair |
 | MVP sources | + Queue events (error/poison messages, not a depth metric) | Completes the deploy → queue → downstream triangle; discrete-event shape fits existing schema, no numeric field needed yet |
-| MVP pull connectors | MongoDB (architecture proof) + Elasticsearch (real prod log store) | Push-only isn't practical for real teams; ES matches what the target audience actually runs |
+| MVP pull connectors | MongoDB (architecture proof) + File/directory (no live infra needed, doubles as test-fixture mechanism) | Push-only isn't practical for real teams; File matches the ICP's "no mature infra" profile better than Elasticsearch/SQL Server, both explicitly deferred (see Parked Item 6) |
 | Pull connector persistence | Pulled events written through the normal ingestion pipeline (dedup included) before reconstruction | Preserves the re-query-by-window invariant identically for push and pull |
 | Incident context retrieval (MVP) | `IIncidentContextRetriever` — static curated corpus, no vector DB | Architecture seam for RAG without Qdrant/embedding infra at MVP; swaps to vector search at Scaling Phase 1 with no call-site changes |
 | LLM call location | .NET (not Python microservice) | YAGNI — extract to Python at Scaling Phase 2 |
@@ -171,6 +192,6 @@ All conditions must be met for confident mode. Any failure → humble mode.
 | Stage | Focus | Duration |
 |-------|-------|----------|
 | POC | Ingest → normalize → reconstruct → REST API. 2 sources. No AI, no auth. | 2 weeks |
-| MVP | 3rd source (queue events), pull connectors (Mongo + Elasticsearch), AI layer (Sonnet 5, static context retriever), dual-mode, sanitization, API key auth | 2 weeks |
+| MVP | 3rd source (queue events), pull connectors (Mongo + File), AI layer (Sonnet 5, static context retriever), dual-mode, sanitization, API key auth | 2 weeks |
 | Scaling 1 | Qdrant, embeddings, RAG, rule-based anomaly detection, React dashboard | 2 weeks |
 | Scaling 2+ | Python microservice extraction, fine-tuned model, Azure deployment | TBD |
