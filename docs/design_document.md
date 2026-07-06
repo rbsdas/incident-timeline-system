@@ -84,7 +84,7 @@ in the API response and can be ignored entirely.
 | Reconstruct endpoints | Two separate — push and pull | Different validation concerns |
 | Unit testing | xUnit, parallel `*.Tests` project per component | Non-negotiable, no exceptions |
 | POC sources | Logs + Deployment | Most common incident trigger pair |
-| MVP sources | + Queue depth metrics | Completes deploy → queue → downstream triangle |
+| MVP sources | Logs + Deployment only — queue deferred post-MVP | No real queue-data producer exists at MVP; the demo narrative already works with the spike tagged as `logs` |
 | Timeline storage | Never embedded in incident document | Avoids 16MB document limit; assembled at query time |
 | Event-to-incident relationship | Re-query by window at read time | Events are immutable; window is mutable; no stale tags |
 | Deduplication ownership | Ingestion only — exact match at write time | Normalization owns no dedup logic |
@@ -158,7 +158,7 @@ write-path work (Feature 15) — not implied by this interface swap.
 | Field | Type | Required | Notes |
 |-------|------|----------|-------|
 | `timestamp` | string (ISO 8601) | ✅ | Any timezone — normalized to UTC by pipeline |
-| `source` | enum | ✅ | `logs`, `deployment` at POC. `queue` added at MVP. Validated in code only — not a MongoDB schema enum. |
+| `source` | enum | ✅ | `logs`, `deployment` at POC. `queue` deferred post-MVP. Validated in code only — not a MongoDB schema enum. |
 | `service` | string | ✅ | e.g. `payment-api`, `order-processor` |
 | `type` | string | ✅ | `info`, `warn`, `error` for logs; `deploy_start`, `deploy_complete` for deployment |
 | `message` | string | ✅ | Human-readable event summary. See warning below. |
@@ -170,14 +170,19 @@ DTO must treat `anomaly` as optional and ignore it if absent. System-assigned
 anomaly flagging belongs on the normalized event record written by the
 pipeline, not on the ingestion DTO.
 
-**`queue` source semantics (MVP):** `queue` events represent discrete
-error/poison-message occurrences (e.g. dead-letter queue entries) — not a
-numeric depth metric. They fit the existing schema as-is (`type: "error"`,
-`message`: human-readable summary). No numeric `value` field has been added
-to the schema — there is no current producer for one (RabbitMQ/queue-depth
-polling is deferred; see `dev_notes.md` Parked Item 7). Since events are not
-schema-enforced by MongoDB, adding a numeric field later costs nothing and
-isn't worth doing speculatively now.
+**`queue` source semantics (deferred, post-MVP):** originally planned as an
+MVP feature, deferred because no real queue-data producer exists at MVP
+either way — both candidate connectors (RabbitMQ Management API, NServiceBus
+ServiceControl) are themselves deferred (see `dev_notes.md` Parked Item 6),
+so adding the enum value now would have nothing real feeding it. The
+flagship demo scenario doesn't need it: the seed dataset's queue-depth-spike
+event already tells the deploy → spike → cascade → recovery story tagged as
+`source: "logs"`. When a real queue connector lands, `queue` events should
+represent discrete error/poison-message occurrences (e.g. dead-letter queue
+entries) — not a numeric depth metric — fitting the existing schema as-is
+(`type: "error"`, `message`: human-readable summary), with no numeric
+`value` field needed. Since events are not schema-enforced by MongoDB,
+adding one later costs nothing and isn't worth doing speculatively now.
 
 **`message` field rule:** `message` must be a human-readable summary only —
 not a raw stack trace or extended error dump. The `message` field is part of
@@ -617,7 +622,6 @@ Goal: production-ready and genuinely useful.
 
 | # | Feature | Days |
 |---|---------|------|
-| 7 | Queue as third source — error/poison-message events (not a depth metric) | 1.5 |
 | 8 | `IEventSourceConnector` interface + MongoDB pull connector (architecture proof); includes dedup/persistence integration test cases | 2 |
 | 8b | `IEventSourceConnector` — File/directory connector + mapping-profile layer (no live infra needed; doubles as test-fixture mechanism) | 1.5 |
 | 9 | `ISanitizationService` — full PII scrubbing | 1.5 |
@@ -628,7 +632,14 @@ Goal: production-ready and genuinely useful.
 | 13 | API key authentication — `X-Api-Key` header | 0.5 |
 | — | Integration test harness scaffold (`IncidentTimeline.IntegrationTests` — docker-compose Mongo, base fixtures only; feature-level test cases are counted within each feature above, not here) | 0.5 |
 | — | Buffer | 2 |
-| — | **Total** | **12.5 + 2 ≈ 14.5 days** |
+| — | **Total** | **11 + 2 = 13 days** |
+
+Feature 7 (queue as third source) is deferred post-MVP — no real queue-data
+producer exists at MVP either way (both candidate connectors are themselves
+deferred; see `dev_notes.md` Parked Item 6), and the flagship demo scenario
+already works with the queue-depth-spike event tagged as `source: "logs"`.
+It should land alongside whichever real queue connector eventually ships,
+not ahead of one with nothing to feed it.
 
 Features 8b and 10b are new additions beyond the original MVP scope (see
 `dev_notes.md` for the reasoning behind each). Elasticsearch and SQL Server
