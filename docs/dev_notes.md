@@ -114,7 +114,13 @@
 
 ---
 
-### 7. Proactive Incident Detection ("Candidate Detection") — Deferred, APM-Adjacent
+### 7. Queue as Third Source — Deferred Post-MVP
+**Action at:** Alongside whichever real queue connector eventually ships (RabbitMQ Management API or NServiceBus ServiceControl — see Parked Item 6), not before.
+**Why it's parked, not scheduled for MVP:** Originally planned as MVP Feature 7, cut because no real queue-data producer exists at MVP either way — both candidate connectors are themselves deferred, so adding the `queue` source enum now would have nothing real feeding it. The flagship demo scenario doesn't need it: the seed dataset's queue-depth-spike event already tells the deploy → spike → cascade → recovery story tagged as `source: "logs"`. When it lands, `queue` events represent discrete error/poison-message occurrences, not a depth metric — see `design_document.md` §5 for the schema semantics already worked out.
+
+---
+
+### 8. Proactive Incident Detection ("Candidate Detection") — Deferred, APM-Adjacent
 **Action at:** Not scheduled — explicitly out of scope unless a deliberate product pivot toward APM/monitoring
 **Distinct from:** Event-level anomaly flagging (Scaling Phase 1, Feature 17), which flags individual events as statistically unusual. Candidate detection means proactively noticing that a *cluster* of recent activity across services looks like an emerging incident — "something looks wrong, here's a candidate window" — without a human already suspecting something and providing a window.
 
@@ -140,7 +146,7 @@
 | Auth (MVP) | API key | Sufficient threat model at MVP, YAGNI on JWT |
 | Frontend | React (Scaling Phase 1) | More marketable than Blazor, API-first until then |
 | POC sources | Logs + Deployment events | Most common incident trigger pair |
-| MVP sources | + Queue events (error/poison messages, not a depth metric) | Completes the deploy → queue → downstream triangle; discrete-event shape fits existing schema, no numeric field needed yet |
+| MVP sources | Logs + Deployment only — queue deferred post-MVP (see Parked Item 7) | No real queue-data producer exists at MVP; demo narrative already works with the spike tagged as `logs` |
 | MVP pull connectors | MongoDB (architecture proof) + File/directory (no live infra needed, doubles as test-fixture mechanism) | Push-only isn't practical for real teams; File matches the ICP's "no mature infra" profile better than Elasticsearch/SQL Server, both explicitly deferred (see Parked Item 6) |
 | Pull connector persistence | Pulled events written through the normal ingestion pipeline (dedup included) before reconstruction | Preserves the re-query-by-window invariant identically for push and pull |
 | Incident context retrieval (MVP) | `IIncidentContextRetriever` — static curated corpus, no vector DB | Architecture seam for RAG without Qdrant/embedding infra at MVP; swaps to vector search at Scaling Phase 1 with no call-site changes |
@@ -192,6 +198,6 @@ All conditions must be met for confident mode. Any failure → humble mode.
 | Stage | Focus | Duration |
 |-------|-------|----------|
 | POC | Ingest → normalize → reconstruct → REST API. 2 sources. No AI, no auth. | 2 weeks |
-| MVP | 3rd source (queue events), pull connectors (Mongo + File), AI layer (Sonnet 5, static context retriever), dual-mode, sanitization, API key auth | 2 weeks |
+| MVP | Pull connectors (Mongo + File), AI layer (Sonnet 5, static context retriever), dual-mode, sanitization, API key auth. Queue source deferred post-MVP. | 2 weeks |
 | Scaling 1 | Qdrant, embeddings, RAG, rule-based anomaly detection, React dashboard | 2 weeks |
 | Scaling 2+ | Python microservice extraction, fine-tuned model, Azure deployment | TBD |
