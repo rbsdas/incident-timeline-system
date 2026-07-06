@@ -72,6 +72,21 @@
 **Do NOT implement JWT early** — no multi-user requirement at MVP (YAGNI).
 **Upgrade path:** ASP.NET Core auth pipeline — JWT is additive, not a rewrite, when multi-user access is a real requirement.
 
+**Deployment scope constraint (added 2026-07-06):** An API key sent over
+plaintext HTTP is a plaintext bearer credential — it's only as safe as the
+transmission channel. MVP is scoped to **localhost / single-machine use
+only**; there is no "trusted network" middle ground (an office LAN still
+means the key is sniffable by any other device sharing that network, so it
+doesn't get a pass just because the people on it are known/trusted). Anyone
+who needs to demo across machines should tunnel to localhost (e.g. SSH
+tunnel) or screen-share rather than exposing the API directly.
+**TLS trigger:** the moment this needs to be reachable from a second machine
+over a real network, add a TLS-terminating reverse proxy (Caddy is the
+lowest-friction option — one extra docker-compose service, automatic
+cert via Let's Encrypt) in front of the API. This is a deployment/infra
+change, not a code change — no application-layer work needed when the
+trigger hits.
+
 ---
 
 ### 5. Azure Deployment Support

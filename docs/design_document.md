@@ -76,6 +76,7 @@ in the API response and can be ignored entirely.
 | AI provider | Anthropic SDK behind `IIncidentAIService` | Dev velocity, large context window, swappable |
 | Deployment | Docker / docker-compose | Self-hosted, no vendor lock-in |
 | Auth | API key (`X-Api-Key`) at MVP | YAGNI on JWT until multi-user needed |
+| Deployment scope — MVP | Localhost / single-machine only, no TLS | API key over plaintext HTTP is only safe with zero network transmission; see `dev_notes.md` §4 for the TLS upgrade trigger |
 | Frontend | React — Scaling Phase 1 | More marketable than Blazor |
 | LLM call location | .NET at POC/MVP | Extract to Python microservice at Scaling Phase 2 |
 | Ingestion — POC | Push only (HTTP batch POST) | Keeps POC scope contained |
