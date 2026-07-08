@@ -1,3 +1,4 @@
+using IncidentTimeline.Connectors.Exceptions;
 using IncidentTimeline.Connectors.Mapping;
 using MongoDB.Bson;
 
@@ -30,12 +31,12 @@ public class IdentityEventMapperTests
     }
 
     [Fact]
-    public void Map_MissingTimestamp_ThrowsFormatException()
+    public void Map_MissingTimestamp_ThrowsPulledDocumentFormatException()
     {
         var doc = ValidDocument();
         doc.Remove("timestamp");
 
-        Assert.Throws<FormatException>(() => _sut.Map(doc));
+        Assert.Throws<PulledDocumentFormatException>(() => _sut.Map(doc));
     }
 
     [Fact]

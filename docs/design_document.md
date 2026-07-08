@@ -427,8 +427,9 @@ structure regardless of ingestion mode.
 
 Error responses include `502` (connector unreachable) and `504` (connector
 pull timed out), plus `400` (missing/invalid window, unknown connector type,
-or a pulled event with an unparseable/missing timestamp) and `422` (a pulled
-event has an unrecognized `source` value).
+or a pulled event with an unparseable/missing timestamp), `404` (`incidentId`
+provided but not found), and `422` (a pulled event has an unrecognized
+`source` value).
 
 **Persistence:** events fetched by a connector are written through the normal
 ingestion pipeline (dedup index included) into the `events` collection

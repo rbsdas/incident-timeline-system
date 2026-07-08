@@ -13,7 +13,7 @@ public class PullReconstructionService(
     IIngestionService ingestionService,
     IEventSourceConnectorResolver connectorResolver) : IPullReconstructionService
 {
-    public async Task<ReconstructResponse> ReconstructFromConnectorAsync(
+    public async Task<ReconstructResponse?> ReconstructFromConnectorAsync(
         PullReconstructRequest request,
         CancellationToken cancellationToken = default)
     {

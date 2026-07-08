@@ -22,6 +22,8 @@ public class IncidentsController(
             return windowError;
 
         var response = await reconstructionService.ReconstructAsync(request, cancellationToken);
+        if (response is null)
+            return NotFound(new { error = $"Incident '{request.IncidentId}' not found." });
         return Ok(response);
     }
 
@@ -40,6 +42,8 @@ public class IncidentsController(
         try
         {
             var response = await pullReconstructionService.ReconstructFromConnectorAsync(request, cancellationToken);
+            if (response is null)
+                return NotFound(new { error = $"Incident '{request.IncidentId}' not found." });
             return Ok(response);
         }
         catch (UnknownConnectorTypeException ex)
@@ -62,7 +66,7 @@ public class IncidentsController(
         {
             return UnprocessableEntity(new { error = ex.Message });
         }
-        catch (FormatException ex)
+        catch (PulledDocumentFormatException ex)
         {
             return BadRequest(new { error = ex.Message });
         }

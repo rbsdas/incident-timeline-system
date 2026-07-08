@@ -143,6 +143,22 @@ public class ReconstructionServiceTests
     }
 
     [Fact]
+    public async Task ReconstructAsync_NonexistentIncidentId_ReturnsNullAndDoesNotCreateRecord()
+    {
+        const string id = "nonexistent-incident-001";
+        _incidentRepo
+            .Setup(r => r.GetByIncidentIdAsync(id, default))
+            .ReturnsAsync((Incident?)null);
+
+        var result = await _sut.ReconstructAsync(Request("14:00", "15:00", incidentId: id));
+
+        Assert.Null(result);
+        _eventRepo.Verify(r => r.GetByWindowAsync(
+            It.IsAny<DateTime>(), It.IsAny<DateTime>(), It.IsAny<IReadOnlyList<string>?>(), default), Times.Never);
+        _incidentRepo.Verify(r => r.UpsertAsync(It.IsAny<Incident>(), default), Times.Never);
+    }
+
+    [Fact]
     public async Task ReconstructAsync_IncidentIdProvided_UpsertsWithNewWindow()
     {
         const string id = "existing-incident-001";

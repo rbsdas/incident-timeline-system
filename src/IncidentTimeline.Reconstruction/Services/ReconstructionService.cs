@@ -13,10 +13,23 @@ public class ReconstructionService(
     IIncidentRepository incidentRepository,
     ISanitizationService sanitizationService) : IReconstructionService
 {
-    public async Task<ReconstructResponse> ReconstructAsync(
+    public async Task<ReconstructResponse?> ReconstructAsync(
         ReconstructRequest request,
         CancellationToken cancellationToken = default)
     {
+        var isNew = string.IsNullOrWhiteSpace(request.IncidentId);
+
+        // Load existing up front — a caller-supplied incidentId that doesn't exist is a 404,
+        // never an implicit "create under this ID" (that would let a caller mint an incident
+        // record under an arbitrary string of their choosing).
+        Incident? existing = null;
+        if (!isNew)
+        {
+            existing = await incidentRepository.GetByIncidentIdAsync(request.IncidentId!, cancellationToken);
+            if (existing is null)
+                return null;
+        }
+
         var from = ParseUtc(request.Window.Start);
         var to = ParseUtc(request.Window.End);
         var services = request.Services is { Count: > 0 } ? request.Services.AsReadOnly() : null;
@@ -41,11 +54,7 @@ public class ReconstructionService(
         var anomalyCount = events.Count(e => e.Anomaly == true);
 
         var now = DateTime.UtcNow;
-        var isNew = string.IsNullOrWhiteSpace(request.IncidentId);
         var incidentId = isNew ? Guid.NewGuid().ToString("N") : request.IncidentId!;
-
-        // Load existing to preserve createdAt and MongoDB _id on update
-        Incident? existing = isNew ? null : await incidentRepository.GetByIncidentIdAsync(incidentId, cancellationToken);
 
         var incident = new Incident
         {

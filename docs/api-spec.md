@@ -227,6 +227,7 @@ Reconstruction and persistence are one atomic operation.
 | Status | Condition |
 |--------|-----------|
 | `400` | Missing window, unparseable timestamps, end before start |
+| `404` | `incidentId` provided but not found |
 
 ---
 
@@ -376,6 +377,7 @@ Same response shape as `POST /incidents/reconstruct`. The caller cannot distingu
 | Status | Condition |
 |--------|-----------|
 | `400` | Missing window, unparseable timestamps, end before start, unknown connector type, or a pulled event with an unparseable/missing timestamp |
+| `404` | `incidentId` provided but not found |
 | `422` | A pulled event has an unrecognized `source` value |
 | `502` | Connector source unreachable |
 | `504` | Connector pull timed out |

@@ -1,3 +1,4 @@
+using IncidentTimeline.Connectors.Exceptions;
 using IncidentTimeline.Connectors.Models;
 using MongoDB.Bson;
 
@@ -23,7 +24,7 @@ public class IdentityEventMapper : IConnectorEventMapper
         {
             BsonType.DateTime => value.ToUniversalTime().ToString("O"),
             BsonType.String => value.AsString,
-            _ => throw new FormatException("Source document is missing a valid 'timestamp' field.")
+            _ => throw new PulledDocumentFormatException("Source document is missing a valid 'timestamp' field.")
         };
     }
 

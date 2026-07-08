@@ -241,6 +241,26 @@ public class IncidentsControllerTests
         Assert.Equal(2, body.Events.Count);
     }
 
+    // ── POST /incidents/reconstruct ───────────────────────────────────────────
+
+    [Fact]
+    public async Task Reconstruct_UnknownIncidentId_Returns404()
+    {
+        _service
+            .Setup(s => s.ReconstructAsync(It.IsAny<ReconstructRequest>(), default))
+            .ReturnsAsync((ReconstructResponse?)null);
+
+        var request = new ReconstructRequest
+        {
+            IncidentId = "unknown-id",
+            Window = new ReconstructWindowDto { Start = "2026-03-15T14:00:00Z", End = "2026-03-15T15:00:00Z" }
+        };
+
+        var result = await _sut.Reconstruct(request, default);
+
+        Assert.IsType<NotFoundObjectResult>(result);
+    }
+
     // ── POST /incidents/reconstruct/pull ──────────────────────────────────────
 
     [Fact]
@@ -297,6 +317,18 @@ public class IncidentsControllerTests
         var result = await _sut.ReconstructFromConnector(PullRequest(), default);
 
         Assert.IsType<OkObjectResult>(result);
+    }
+
+    [Fact]
+    public async Task ReconstructFromConnector_UnknownIncidentId_Returns404()
+    {
+        _pullService
+            .Setup(s => s.ReconstructFromConnectorAsync(It.IsAny<PullReconstructRequest>(), default))
+            .ReturnsAsync((ReconstructResponse?)null);
+
+        var result = await _sut.ReconstructFromConnector(PullRequest(incidentId: "unknown-id"), default);
+
+        Assert.IsType<NotFoundObjectResult>(result);
     }
 
     [Fact]
@@ -370,7 +402,7 @@ public class IncidentsControllerTests
         // which is raised later by ingestion once the mapper has already produced a string.
         _pullService
             .Setup(s => s.ReconstructFromConnectorAsync(It.IsAny<PullReconstructRequest>(), default))
-            .ThrowsAsync(new FormatException("Source document is missing a valid 'timestamp' field."));
+            .ThrowsAsync(new PulledDocumentFormatException("Source document is missing a valid 'timestamp' field."));
 
         var result = await _sut.ReconstructFromConnector(PullRequest(), default);
 
