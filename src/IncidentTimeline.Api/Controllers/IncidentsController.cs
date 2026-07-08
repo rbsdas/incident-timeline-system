@@ -1,3 +1,5 @@
+using IncidentTimeline.Connectors.Exceptions;
+using IncidentTimeline.Ingestion.Exceptions;
 using IncidentTimeline.Reconstruction.Dtos;
 using IncidentTimeline.Reconstruction.Services;
 using Microsoft.AspNetCore.Mvc;
@@ -6,25 +8,79 @@ namespace IncidentTimeline.Api.Controllers;
 
 [ApiController]
 [Route("incidents")]
-public class IncidentsController(IReconstructionService reconstructionService) : ControllerBase
+public class IncidentsController(
+    IReconstructionService reconstructionService,
+    IPullReconstructionService pullReconstructionService) : ControllerBase
 {
     [HttpPost("reconstruct")]
     public async Task<IActionResult> Reconstruct(
         [FromBody] ReconstructRequest request,
         CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(request.Window?.From) || string.IsNullOrWhiteSpace(request.Window?.To))
-            return BadRequest(new { error = "window.from and window.to are required" });
-
-        if (!DateTime.TryParse(request.Window.From, null, System.Globalization.DateTimeStyles.RoundtripKind, out var from) ||
-            !DateTime.TryParse(request.Window.To, null, System.Globalization.DateTimeStyles.RoundtripKind, out var to))
-            return BadRequest(new { error = "window.from and window.to must be valid ISO 8601 timestamps" });
-
-        if (from > to)
-            return BadRequest(new { error = "window.from must be before or equal to window.to" });
+        var (windowError, _, _) = ValidateWindow(request.Window);
+        if (windowError is not null)
+            return windowError;
 
         var response = await reconstructionService.ReconstructAsync(request, cancellationToken);
         return Ok(response);
+    }
+
+    [HttpPost("reconstruct/pull")]
+    public async Task<IActionResult> ReconstructFromConnector(
+        [FromBody] PullReconstructRequest request,
+        CancellationToken cancellationToken)
+    {
+        var (windowError, _, _) = ValidateWindow(request.Window);
+        if (windowError is not null)
+            return windowError;
+
+        if (string.IsNullOrWhiteSpace(request.Connector?.Type))
+            return BadRequest(new { error = "connector.type is required" });
+
+        try
+        {
+            var response = await pullReconstructionService.ReconstructFromConnectorAsync(request, cancellationToken);
+            return Ok(response);
+        }
+        catch (UnknownConnectorTypeException ex)
+        {
+            return BadRequest(new { error = ex.Message });
+        }
+        catch (ConnectorUnavailableException ex)
+        {
+            return StatusCode(StatusCodes.Status502BadGateway, new { error = ex.Message });
+        }
+        catch (ConnectorTimeoutException ex)
+        {
+            return StatusCode(StatusCodes.Status504GatewayTimeout, new { error = ex.Message });
+        }
+        catch (InvalidTimestampException ex)
+        {
+            return BadRequest(new { error = ex.Message });
+        }
+        catch (InvalidSourceException ex)
+        {
+            return UnprocessableEntity(new { error = ex.Message });
+        }
+        catch (FormatException ex)
+        {
+            return BadRequest(new { error = ex.Message });
+        }
+    }
+
+    private (IActionResult? Error, DateTime From, DateTime To) ValidateWindow(ReconstructWindowDto? window)
+    {
+        if (string.IsNullOrWhiteSpace(window?.Start) || string.IsNullOrWhiteSpace(window?.End))
+            return (BadRequest(new { error = "window.start and window.end are required" }), default, default);
+
+        if (!DateTime.TryParse(window.Start, null, System.Globalization.DateTimeStyles.RoundtripKind, out var from) ||
+            !DateTime.TryParse(window.End, null, System.Globalization.DateTimeStyles.RoundtripKind, out var to))
+            return (BadRequest(new { error = "window.start and window.end must be valid ISO 8601 timestamps" }), default, default);
+
+        if (from > to)
+            return (BadRequest(new { error = "window.start must be before or equal to window.end" }), default, default);
+
+        return (null, from, to);
     }
 
     [HttpGet("{incidentId}")]

@@ -3,6 +3,8 @@
   <ItemGroup>
     <ProjectReference Include="..\IncidentTimeline.Core\IncidentTimeline.Core.csproj" />
     <ProjectReference Include="..\IncidentTimeline.Sanitization\IncidentTimeline.Sanitization.csproj" />
+    <ProjectReference Include="..\IncidentTimeline.Ingestion\IncidentTimeline.Ingestion.csproj" />
+    <ProjectReference Include="..\IncidentTimeline.Connectors\IncidentTimeline.Connectors.csproj" />
   </ItemGroup>
 
   <ItemGroup>

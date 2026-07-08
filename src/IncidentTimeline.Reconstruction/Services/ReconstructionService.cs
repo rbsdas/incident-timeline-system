@@ -17,8 +17,8 @@ public class ReconstructionService(
         ReconstructRequest request,
         CancellationToken cancellationToken = default)
     {
-        var from = ParseUtc(request.Window.From);
-        var to = ParseUtc(request.Window.To);
+        var from = ParseUtc(request.Window.Start);
+        var to = ParseUtc(request.Window.End);
         var services = request.Services is { Count: > 0 } ? request.Services.AsReadOnly() : null;
 
         var events = await eventQueryRepository.GetByWindowAsync(from, to, services, cancellationToken);
@@ -69,8 +69,8 @@ public class ReconstructionService(
             IncidentId = incidentId,
             Window = new ReconstructWindowDto
             {
-                From = from.ToString("O"),
-                To = to.ToString("O")
+                Start = from.ToString("O"),
+                End = to.ToString("O")
             },
             Services = incident.Services,
             EventCount = eventCount,
@@ -103,8 +103,8 @@ public class ReconstructionService(
             IncidentId = incident.IncidentId,
             Window = new ReconstructWindowDto
             {
-                From = incident.Window.From.ToString("O"),
-                To = incident.Window.To.ToString("O")
+                Start = incident.Window.From.ToString("O"),
+                End = incident.Window.To.ToString("O")
             },
             Services = incident.Services,
             EventCount = events.Count,

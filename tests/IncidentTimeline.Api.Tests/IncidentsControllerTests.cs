@@ -1,6 +1,9 @@
 using IncidentTimeline.Api.Controllers;
+using IncidentTimeline.Connectors.Exceptions;
+using IncidentTimeline.Ingestion.Exceptions;
 using IncidentTimeline.Reconstruction.Dtos;
 using IncidentTimeline.Reconstruction.Services;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Moq;
 
@@ -9,11 +12,12 @@ namespace IncidentTimeline.Api.Tests;
 public class IncidentsControllerTests
 {
     private readonly Mock<IReconstructionService> _service = new();
+    private readonly Mock<IPullReconstructionService> _pullService = new();
     private readonly IncidentsController _sut;
 
     public IncidentsControllerTests()
     {
-        _sut = new IncidentsController(_service.Object);
+        _sut = new IncidentsController(_service.Object, _pullService.Object);
     }
 
     // ── GET /incidents/{incidentId} ───────────────────────────────────────────
@@ -135,8 +139,8 @@ public class IncidentsControllerTests
         var updatedResponse = SampleResponse("inc-001");
         updatedResponse.Window = new ReconstructWindowDto
         {
-            From = "2026-03-15T13:00:00Z",
-            To = "2026-03-15T16:00:00Z"
+            Start = "2026-03-15T13:00:00Z",
+            End = "2026-03-15T16:00:00Z"
         };
 
         _service
@@ -147,8 +151,8 @@ public class IncidentsControllerTests
 
         var ok = Assert.IsType<OkObjectResult>(result);
         var body = Assert.IsType<ReconstructResponse>(ok.Value);
-        Assert.Equal("2026-03-15T13:00:00Z", body.Window.From);
-        Assert.Equal("2026-03-15T16:00:00Z", body.Window.To);
+        Assert.Equal("2026-03-15T13:00:00Z", body.Window.Start);
+        Assert.Equal("2026-03-15T16:00:00Z", body.Window.End);
     }
 
     // ── GET /incidents/{incidentId}/events ────────────────────────────────────
@@ -237,6 +241,142 @@ public class IncidentsControllerTests
         Assert.Equal(2, body.Events.Count);
     }
 
+    // ── POST /incidents/reconstruct/pull ──────────────────────────────────────
+
+    [Fact]
+    public async Task ReconstructFromConnector_MissingWindow_Returns400()
+    {
+        var request = PullRequest();
+        request.Window = null!;
+
+        var result = await _sut.ReconstructFromConnector(request, default);
+
+        Assert.IsType<BadRequestObjectResult>(result);
+    }
+
+    [Fact]
+    public async Task ReconstructFromConnector_InvalidWindowTimestamps_Returns400()
+    {
+        var request = PullRequest();
+        request.Window = new ReconstructWindowDto { Start = "not-a-date", End = "also-not-a-date" };
+
+        var result = await _sut.ReconstructFromConnector(request, default);
+
+        Assert.IsType<BadRequestObjectResult>(result);
+    }
+
+    [Fact]
+    public async Task ReconstructFromConnector_StartAfterEnd_Returns400()
+    {
+        var request = PullRequest();
+        request.Window = new ReconstructWindowDto { Start = "2026-03-15T16:00:00Z", End = "2026-03-15T14:00:00Z" };
+
+        var result = await _sut.ReconstructFromConnector(request, default);
+
+        Assert.IsType<BadRequestObjectResult>(result);
+    }
+
+    [Fact]
+    public async Task ReconstructFromConnector_MissingConnectorType_Returns400()
+    {
+        var request = PullRequest();
+        request.Connector = new ConnectorRequestDto { Type = "" };
+
+        var result = await _sut.ReconstructFromConnector(request, default);
+
+        Assert.IsType<BadRequestObjectResult>(result);
+    }
+
+    [Fact]
+    public async Task ReconstructFromConnector_ValidRequest_Returns200()
+    {
+        _pullService
+            .Setup(s => s.ReconstructFromConnectorAsync(It.IsAny<PullReconstructRequest>(), default))
+            .ReturnsAsync(SampleResponse("inc-001"));
+
+        var result = await _sut.ReconstructFromConnector(PullRequest(), default);
+
+        Assert.IsType<OkObjectResult>(result);
+    }
+
+    [Fact]
+    public async Task ReconstructFromConnector_UnknownConnectorType_Returns400()
+    {
+        _pullService
+            .Setup(s => s.ReconstructFromConnectorAsync(It.IsAny<PullReconstructRequest>(), default))
+            .ThrowsAsync(new UnknownConnectorTypeException("file"));
+
+        var result = await _sut.ReconstructFromConnector(PullRequest(connectorType: "file"), default);
+
+        Assert.IsType<BadRequestObjectResult>(result);
+    }
+
+    [Fact]
+    public async Task ReconstructFromConnector_ConnectorUnavailable_Returns502()
+    {
+        _pullService
+            .Setup(s => s.ReconstructFromConnectorAsync(It.IsAny<PullReconstructRequest>(), default))
+            .ThrowsAsync(new ConnectorUnavailableException("unreachable"));
+
+        var result = await _sut.ReconstructFromConnector(PullRequest(), default);
+
+        var objectResult = Assert.IsType<ObjectResult>(result);
+        Assert.Equal(StatusCodes.Status502BadGateway, objectResult.StatusCode);
+    }
+
+    [Fact]
+    public async Task ReconstructFromConnector_ConnectorTimeout_Returns504()
+    {
+        _pullService
+            .Setup(s => s.ReconstructFromConnectorAsync(It.IsAny<PullReconstructRequest>(), default))
+            .ThrowsAsync(new ConnectorTimeoutException("timed out"));
+
+        var result = await _sut.ReconstructFromConnector(PullRequest(), default);
+
+        var objectResult = Assert.IsType<ObjectResult>(result);
+        Assert.Equal(StatusCodes.Status504GatewayTimeout, objectResult.StatusCode);
+    }
+
+    [Fact]
+    public async Task ReconstructFromConnector_MalformedPulledTimestamp_Returns400()
+    {
+        _pullService
+            .Setup(s => s.ReconstructFromConnectorAsync(It.IsAny<PullReconstructRequest>(), default))
+            .ThrowsAsync(new InvalidTimestampException("not-a-timestamp"));
+
+        var result = await _sut.ReconstructFromConnector(PullRequest(), default);
+
+        Assert.IsType<BadRequestObjectResult>(result);
+    }
+
+    [Fact]
+    public async Task ReconstructFromConnector_MalformedPulledSource_Returns422()
+    {
+        _pullService
+            .Setup(s => s.ReconstructFromConnectorAsync(It.IsAny<PullReconstructRequest>(), default))
+            .ThrowsAsync(new InvalidSourceException("bogus-source"));
+
+        var result = await _sut.ReconstructFromConnector(PullRequest(), default);
+
+        var objectResult = Assert.IsType<UnprocessableEntityObjectResult>(result);
+        Assert.Equal(StatusCodes.Status422UnprocessableEntity, objectResult.StatusCode);
+    }
+
+    [Fact]
+    public async Task ReconstructFromConnector_MalformedPulledDocumentTimestamp_Returns400()
+    {
+        // Raised by IConnectorEventMapper when a pulled document's timestamp field is
+        // missing or an unrecognized BSON type — distinct from InvalidTimestampException,
+        // which is raised later by ingestion once the mapper has already produced a string.
+        _pullService
+            .Setup(s => s.ReconstructFromConnectorAsync(It.IsAny<PullReconstructRequest>(), default))
+            .ThrowsAsync(new FormatException("Source document is missing a valid 'timestamp' field."));
+
+        var result = await _sut.ReconstructFromConnector(PullRequest(), default);
+
+        Assert.IsType<BadRequestObjectResult>(result);
+    }
+
     // ── Helpers ───────────────────────────────────────────────────────────────
 
     private static DateTime Utc(int hour, int minute, int second) =>
@@ -253,8 +393,8 @@ public class IncidentsControllerTests
         IncidentId = incidentId,
         Window = new ReconstructWindowDto
         {
-            From = "2026-03-15T14:00:00Z",
-            To = "2026-03-15T15:00:00Z"
+            Start = "2026-03-15T14:00:00Z",
+            End = "2026-03-15T15:00:00Z"
         },
         Services = [],
         EventCount = eventCount,
@@ -265,6 +405,20 @@ public class IncidentsControllerTests
         CreatedAt = new DateTime(2026, 3, 15, 13, 0, 0, DateTimeKind.Utc),
         UpdatedAt = new DateTime(2026, 3, 15, 14, 0, 0, DateTimeKind.Utc),
         Timeline = []
+    };
+
+    private static PullReconstructRequest PullRequest(
+        string connectorType = "mongodb",
+        string? collection = null,
+        string? incidentId = null) => new()
+    {
+        IncidentId = incidentId,
+        Window = new ReconstructWindowDto
+        {
+            Start = "2026-03-15T14:00:00Z",
+            End = "2026-03-15T15:00:00Z"
+        },
+        Connector = new ConnectorRequestDto { Type = connectorType, Collection = collection }
     };
 
     private static EventTimelineItem TimelineItem(DateTime timestamp, bool? anomaly = null) => new()

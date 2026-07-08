@@ -18,9 +18,16 @@
 - [x] **F** — Define LLM failure response: `ai: { "mode": "unavailable" }` not `ai: null`. → resolved: `ai.mode` is a 3-state enum (`confident`/`humble`/`unavailable`); see `design_document.md` §8.
 - [x] **G** — Add `eventId` to `triggerEvent` in the MVP `ai` response schema. → resolved, see `design_document.md` §8.
 - [x] **H** — Distinguish `ai: null` (not invoked) from `ai.mode: "unavailable"` (failed). → resolved together with F.
-- [ ] **I** — Add `maxItems: 1000` cap and 413 response to ingest endpoint spec.
+- [ ] **I** — Add `maxItems: 1000` cap and 413 response to ingest endpoint spec. Must also apply
+  to pull-sourced ingestion (`POST /incidents/reconstruct/pull`), not just `POST /events/ingest`.
 - [x] **D** — LLM context window strategy for large timelines. → resolved: no chunking/map-reduce at MVP, simple config-driven cap (`maxEventsForAnalysis`) prioritizing anomalous events, truncation reported. Chunked/hierarchical summarization deferred to Scaling Phase 1. See `design_document.md` §9.
-- [ ] **O** — Define typed exceptions or result type for `IEventSourceConnector` (502 vs 504 distinction).
+- [x] **O** — Typed exceptions for `IEventSourceConnector`: `ConnectorException` (abstract) →
+  `ConnectorUnavailableException` (502) for driver connection/server-selection failures,
+  `ConnectorTimeoutException` (504) for the connector's own configured per-call timeout.
+  `UnknownConnectorTypeException` (400) is a deliberate sibling, not a `ConnectorException`
+  subclass — it fires before any connector is resolved (a caller input error, not a connector
+  I/O failure), and folding it into the hierarchy would risk a future catch-all handler
+  returning 502 for what should be a 400.
 - [ ] **P** — Add `PATCH /incidents/{id}` for metadata-only updates (severity, notes, discoveredBy).
 - [ ] **Q** — Add `DELETE /incidents/{id}` to spec.
 - [ ] **R** — Add explicit PII disclaimer to API docs: sanitization is best-effort, not guaranteed.
@@ -127,6 +134,22 @@ trigger hits.
 - Every connector after Mongo + File reuses the same shared machinery (mapping profiles, `ConnectorException` hierarchy, window-filter contract) — marginal cost drops sharply once that exists.
 - The `connector.type` enum on `POST /incidents/reconstruct/pull` grows with each addition, but the endpoint itself never changes — the property the design document promised.
 
+**Mongo connector — known limitations, gated to Feature 8b:** The MVP MongoDB connector's
+`IdentityEventMapper` assumes the source collection's documents already match `IngestEventDto`'s
+field names, and that `timestamp` is stored as a native BSON date (a string-typed timestamp
+silently matches zero documents in the window-filter query — no error, just wrong results).
+Both hold by construction for the MVP demo (a separate MongoDB instance, hand-seeded to match
+the expected shape) but not for an arbitrary real external source. Before File (8b) — or any
+future use of the Mongo connector against real, uncontrolled data — resolve:
+- A real field-mapping mechanism ("mapping profiles"), since File's sources (Serilog/NLog JSON
+  layouts, exported DB tables, etc.) won't share field names with each other, let alone with
+  `IngestEventDto`. The mapper should also fail loudly on a schema mismatch rather than
+  silently defaulting to empty strings.
+- Whether `IConnectorEventMapper` needs per-source-shape keying (not just per-connector-type —
+  a single connector type like File may need several mapping profiles simultaneously).
+- Whether the BSON-date assumption still matters once there's a second connector to compare
+  against, or whether Mongo stays demo-only permanently.
+
 ---
 
 ### 7. Queue as Third Source — Deferred Post-MVP
@@ -162,8 +185,9 @@ trigger hits.
 | Frontend | React (Scaling Phase 1) | More marketable than Blazor, API-first until then |
 | POC sources | Logs + Deployment events | Most common incident trigger pair |
 | MVP sources | Logs + Deployment only — queue deferred post-MVP (see Parked Item 7) | No real queue-data producer exists at MVP; demo narrative already works with the spike tagged as `logs` |
-| MVP pull connectors | MongoDB (architecture proof) + File/directory (no live infra needed, doubles as test-fixture mechanism) | Push-only isn't practical for real teams; File matches the ICP's "no mature infra" profile better than Elasticsearch/SQL Server, both explicitly deferred (see Parked Item 6) |
+| MVP pull connectors | MongoDB only (architecture proof via a separate, hand-seeded instance — not a live customer integration). File/directory connector deferred to immediately post-MVP. | Push-only isn't practical for real teams, but a live external Mongo integration requires the client to grant DB credentials/network access — too high a trust barrier for a first pull-connector demo. A self-controlled second instance proves the `IEventSourceConnector` abstraction without that barrier; File (the lower-friction, no-live-infra option) becomes the first real customer-facing connector, built right after MVP ships. |
 | Pull connector persistence | Pulled events written through the normal ingestion pipeline (dedup included) before reconstruction | Preserves the re-query-by-window invariant identically for push and pull |
+| Reconstruct window field names | `window.start`/`window.end` (not `from`/`to`) | Fixed 2026-07-08 — `ReconstructWindowDto` previously serialized as `from`/`to` with no `JsonPropertyName`, contradicting the documented API contract for both push and pull endpoints. No known external consumers at this stage. |
 | Incident context retrieval (MVP) | `IIncidentContextRetriever` — static curated corpus, no vector DB | Architecture seam for RAG without Qdrant/embedding infra at MVP; swaps to vector search at Scaling Phase 1 with no call-site changes |
 | LLM call location | .NET (not Python microservice) | YAGNI — extract to Python at Scaling Phase 2 |
 | Timeline storage | Never embedded in incident document | Assembled at query time from events collection — avoids 16MB limit |
@@ -213,6 +237,7 @@ All conditions must be met for confident mode. Any failure → humble mode.
 | Stage | Focus | Duration |
 |-------|-------|----------|
 | POC | Ingest → normalize → reconstruct → REST API. 2 sources. No AI, no auth. | 2 weeks |
-| MVP | Pull connectors (Mongo + File), AI layer (Sonnet 5, static context retriever), dual-mode, sanitization, API key auth. Queue source deferred post-MVP. | 2 weeks |
-| Scaling 1 | Qdrant, embeddings, RAG, rule-based anomaly detection, React dashboard | 2 weeks |
+| MVP | Pull connector (MongoDB, architecture-proof demo via a separate hand-seeded instance), AI layer (Sonnet 5, static context retriever), dual-mode, sanitization, API key auth. File connector and queue source deferred post-MVP. | 2 weeks |
+| Post-MVP (immediately following) | File/directory connector + real mapping-profile layer, then RAG (Qdrant/embeddings swapped into the existing `IIncidentContextRetriever` seam) — prioritized ahead of rule-based anomaly detection and the React dashboard as the more differentiating capability. | TBD |
+| Scaling 1 | Remaining items: rule-based anomaly detection, React dashboard | 2 weeks |
 | Scaling 2+ | Python microservice extraction, fine-tuned model, Azure deployment | TBD |

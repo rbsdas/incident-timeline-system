@@ -426,7 +426,9 @@ cannot distinguish push from pull in the response — the timeline is the same
 structure regardless of ingestion mode.
 
 Error responses include `502` (connector unreachable) and `504` (connector
-pull timed out) in addition to standard `400`/`404`.
+pull timed out), plus `400` (missing/invalid window, unknown connector type,
+or a pulled event with an unparseable/missing timestamp) and `422` (a pulled
+event has an unrecognized `source` value).
 
 **Persistence:** events fetched by a connector are written through the normal
 ingestion pipeline (dedup index included) into the `events` collection

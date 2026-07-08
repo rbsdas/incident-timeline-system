@@ -69,8 +69,8 @@ public class ReconstructionServiceTests
         {
             Window = new ReconstructWindowDto
             {
-                From = "2026-03-15T14:00:00Z",
-                To = "2026-03-15T15:00:00Z"
+                Start = "2026-03-15T14:00:00Z",
+                End = "2026-03-15T15:00:00Z"
             }
         });
 
@@ -166,8 +166,8 @@ public class ReconstructionServiceTests
             IncidentId = id,
             Window = new ReconstructWindowDto
             {
-                From = "2026-03-15T13:00:00Z",
-                To = "2026-03-15T16:00:00Z"
+                Start = "2026-03-15T13:00:00Z",
+                End = "2026-03-15T16:00:00Z"
             }
         });
 
@@ -240,7 +240,7 @@ public class ReconstructionServiceTests
 
         await _sut.ReconstructAsync(new ReconstructRequest
         {
-            Window = new ReconstructWindowDto { From = "2026-03-15T14:00:00Z", To = "2026-03-15T15:00:00Z" },
+            Window = new ReconstructWindowDto { Start = "2026-03-15T14:00:00Z", End = "2026-03-15T15:00:00Z" },
             Services = services
         });
 
@@ -261,7 +261,7 @@ public class ReconstructionServiceTests
 
         await _sut.ReconstructAsync(new ReconstructRequest
         {
-            Window = new ReconstructWindowDto { From = "2026-03-15T14:00:00Z", To = "2026-03-15T15:00:00Z" },
+            Window = new ReconstructWindowDto { Start = "2026-03-15T14:00:00Z", End = "2026-03-15T15:00:00Z" },
             Services = []
         });
 
@@ -451,8 +451,8 @@ public class ReconstructionServiceTests
         IncidentId = incidentId,
         Window = new ReconstructWindowDto
         {
-            From = $"2026-03-15T{fromTime}:00Z",
-            To = $"2026-03-15T{toTime}:00Z"
+            Start = $"2026-03-15T{fromTime}:00Z",
+            End = $"2026-03-15T{toTime}:00Z"
         }
     };
 

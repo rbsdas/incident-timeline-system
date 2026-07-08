@@ -1,3 +1,6 @@
+using IncidentTimeline.Connectors.Mapping;
+using IncidentTimeline.Connectors.MongoDb;
+using IncidentTimeline.Connectors.Services;
 using IncidentTimeline.Core.Configuration;
 using IncidentTimeline.Core.Infrastructure;
 using IncidentTimeline.Core.Services;
@@ -45,10 +48,23 @@ builder.Services.AddSingleton<IIngestionService, IngestionService>();
 // Sanitization
 builder.Services.AddSingleton<ISanitizationService, SanitizationServiceStub>();
 
+// Connectors
+builder.Services.Configure<MongoConnectorSettings>(
+    builder.Configuration.GetSection("MongoConnector"));
+builder.Services.AddKeyedSingleton<IMongoDatabase>("connector-source", (sp, _) =>
+{
+    var settings = sp.GetRequiredService<IOptions<MongoConnectorSettings>>().Value;
+    return new MongoClient(settings.ConnectionString).GetDatabase(settings.DatabaseName);
+});
+builder.Services.AddSingleton<IConnectorEventMapper, IdentityEventMapper>();
+builder.Services.AddKeyedSingleton<IEventSourceConnector, MongoDbEventSourceConnector>("mongodb");
+builder.Services.AddSingleton<IEventSourceConnectorResolver, EventSourceConnectorResolver>();
+
 // Reconstruction
 builder.Services.AddSingleton<IEventQueryRepository, MongoEventQueryRepository>();
 builder.Services.AddSingleton<IIncidentRepository, MongoIncidentRepository>();
 builder.Services.AddSingleton<IReconstructionService, ReconstructionService>();
+builder.Services.AddSingleton<IPullReconstructionService, PullReconstructionService>();
 
 var app = builder.Build();
 

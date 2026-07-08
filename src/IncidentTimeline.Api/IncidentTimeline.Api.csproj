@@ -19,6 +19,7 @@
     <ProjectReference Include="..\IncidentTimeline.Ingestion\IncidentTimeline.Ingestion.csproj" />
     <ProjectReference Include="..\IncidentTimeline.Normalization\IncidentTimeline.Normalization.csproj" />
     <ProjectReference Include="..\IncidentTimeline.Reconstruction\IncidentTimeline.Reconstruction.csproj" />
+    <ProjectReference Include="..\IncidentTimeline.Connectors\IncidentTimeline.Connectors.csproj" />
   </ItemGroup>
 
 </Project>
