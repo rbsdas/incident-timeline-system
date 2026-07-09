@@ -1,3 +1,4 @@
+using IncidentTimeline.Api;
 using IncidentTimeline.Connectors.Mapping;
 using IncidentTimeline.Connectors.MongoDb;
 using IncidentTimeline.Connectors.Services;
@@ -18,6 +19,11 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddControllers();
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
+
+// Global exception handling — catches anything the controller's typed catches don't (raw
+// MongoException, ArgumentException, etc.) and returns a generic 500 instead of leaking
+// framework/default error output.
+builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
 
 // MongoDB
 builder.Services.Configure<MongoDbSettings>(
@@ -67,6 +73,8 @@ builder.Services.AddSingleton<IReconstructionService, ReconstructionService>();
 builder.Services.AddSingleton<IPullReconstructionService, PullReconstructionService>();
 
 var app = builder.Build();
+
+app.UseExceptionHandler();
 
 // Ensure MongoDB indexes on startup
 var indexInitializer = app.Services.GetRequiredService<MongoDbIndexInitializer>();
