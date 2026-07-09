@@ -17,7 +17,7 @@ public class IncidentsController(
         [FromBody] ReconstructRequest request,
         CancellationToken cancellationToken)
     {
-        var (windowError, _, _) = ValidateWindow(request.Window);
+        var windowError = ValidateWindow(request.Window);
         if (windowError is not null)
             return windowError;
 
@@ -32,7 +32,7 @@ public class IncidentsController(
         [FromBody] PullReconstructRequest request,
         CancellationToken cancellationToken)
     {
-        var (windowError, _, _) = ValidateWindow(request.Window);
+        var windowError = ValidateWindow(request.Window);
         if (windowError is not null)
             return windowError;
 
@@ -72,19 +72,19 @@ public class IncidentsController(
         }
     }
 
-    private (IActionResult? Error, DateTime From, DateTime To) ValidateWindow(ReconstructWindowDto? window)
+    private IActionResult? ValidateWindow(ReconstructWindowDto? window)
     {
         if (string.IsNullOrWhiteSpace(window?.Start) || string.IsNullOrWhiteSpace(window?.End))
-            return (BadRequest(new { error = "window.start and window.end are required" }), default, default);
+            return BadRequest(new { error = "window.start and window.end are required" });
 
         if (!DateTime.TryParse(window.Start, null, System.Globalization.DateTimeStyles.RoundtripKind, out var from) ||
             !DateTime.TryParse(window.End, null, System.Globalization.DateTimeStyles.RoundtripKind, out var to))
-            return (BadRequest(new { error = "window.start and window.end must be valid ISO 8601 timestamps" }), default, default);
+            return BadRequest(new { error = "window.start and window.end must be valid ISO 8601 timestamps" });
 
         if (from > to)
-            return (BadRequest(new { error = "window.start must be before or equal to window.end" }), default, default);
+            return BadRequest(new { error = "window.start must be before or equal to window.end" });
 
-        return (null, from, to);
+        return null;
     }
 
     [HttpGet("{incidentId}")]

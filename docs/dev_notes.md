@@ -37,6 +37,15 @@
 - [ ] **P** — Add `PATCH /incidents/{id}` for metadata-only updates (severity, notes, discoveredBy).
 - [ ] **Q** — Add `DELETE /incidents/{id}` to spec.
 - [ ] **R** — Add explicit PII disclaimer to API docs: sanitization is best-effort, not guaranteed.
+- [ ] **S** — `POST /incidents/reconstruct/pull` resolves the connector, pulls from the external
+  source, and writes through ingestion *before* `ReconstructionService.ReconstructAsync` checks
+  whether the supplied `incidentId` actually exists (that check is what turns a bad `incidentId`
+  into a 404 today). A client with a typo'd `incidentId` still pays for a full external connector
+  round-trip and a real events write before getting a 404. Not a correctness bug — pulled events
+  are legitimate and deduped regardless of whether the incident is found — but ideally the
+  incidentId-existence check would run before pulling from a potentially slow external source.
+  Move the existence check earlier in `PullReconstructionService.ReconstructFromConnectorAsync`
+  (before `connector.PullEventsAsync`) when this is picked up.
 
 ### 🟢 Resolve before Scaling Phase 1
 - [ ] **K** — Define empty window response (200 + empty timeline, incident record still created).
@@ -155,6 +164,11 @@ future use of the Mongo connector against real, uncontrolled data — resolve:
   a single connector type like File may need several mapping profiles simultaneously).
 - Whether the BSON-date assumption still matters once there's a second connector to compare
   against, or whether Mongo stays demo-only permanently.
+- The connector also lowercases the `services` filter before querying
+  (`services.Select(s => s.ToLowerInvariant())`), silently assuming the source collection's
+  `service` field is already lowercase — a differently-cased value (e.g. `"Payment-API"`)
+  matches zero documents, no error or warning, the same silent-empty-result failure mode as
+  the BSON-date assumption above.
 
 ---
 
@@ -175,6 +189,13 @@ future use of the Mongo connector against real, uncontrolled data — resolve:
 - Needs a delivery/notification mechanism (webhook, email, Slack) — detection without a way for a human to learn about it isn't useful in practice. Net-new integration surface, not currently scoped anywhere.
 
 **Product/strategic note:** This capability sits squarely in APM/monitoring territory (Datadog, New Relic, Grafana) — a far more crowded market than "reconstruction/analysis once an incident is already suspected," which is the differentiated niche the product brief targets (teams *without* full APM platforms). Revisit only as a deliberate expansion of positioning, not as an incidental consequence of reusing existing threshold logic.
+
+---
+
+### 9. Shared Integration Test Harness — Not Yet Built
+**Action at:** Before the next connector after Mongo (File, per the MVP plan), or whenever that connector's integration tests are written — whichever comes first.
+**Current state:** `design_document.md` §10/§13 plans a shared `IncidentTimeline.IntegrationTests` project (docker-compose Mongo, base fixtures) that doesn't exist anywhere in the repo yet. The Mongo connector's integration tests (`tests/IncidentTimeline.Connectors.Tests/MongoDbEventSourceConnectorIntegrationTests.cs`, added in PR #10) instead build their own ad hoc `MongoClient` + env-var (`MONGO_CONNECTOR_TEST_CONNECTION_STRING`) scaffolding directly inside that test project, rather than waiting on the shared harness.
+**Why it matters:** If File's integration tests are written before the shared harness exists, the ad hoc pattern gets repeated a second time, making it harder to justify retrofitting later ("it works fine as-is twice"). Flagging now so the decision — repeat the ad hoc pattern again, or build the shared harness first — is made deliberately rather than by default a third time.
 
 ---
 
