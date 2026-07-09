@@ -69,8 +69,8 @@ public class ReconstructionServiceTests
         {
             Window = new ReconstructWindowDto
             {
-                From = "2026-03-15T14:00:00Z",
-                To = "2026-03-15T15:00:00Z"
+                Start = "2026-03-15T14:00:00Z",
+                End = "2026-03-15T15:00:00Z"
             }
         });
 
@@ -143,6 +143,22 @@ public class ReconstructionServiceTests
     }
 
     [Fact]
+    public async Task ReconstructAsync_NonexistentIncidentId_ReturnsNullAndDoesNotCreateRecord()
+    {
+        const string id = "nonexistent-incident-001";
+        _incidentRepo
+            .Setup(r => r.GetByIncidentIdAsync(id, default))
+            .ReturnsAsync((Incident?)null);
+
+        var result = await _sut.ReconstructAsync(Request("14:00", "15:00", incidentId: id));
+
+        Assert.Null(result);
+        _eventRepo.Verify(r => r.GetByWindowAsync(
+            It.IsAny<DateTime>(), It.IsAny<DateTime>(), It.IsAny<IReadOnlyList<string>?>(), default), Times.Never);
+        _incidentRepo.Verify(r => r.UpsertAsync(It.IsAny<Incident>(), default), Times.Never);
+    }
+
+    [Fact]
     public async Task ReconstructAsync_IncidentIdProvided_UpsertsWithNewWindow()
     {
         const string id = "existing-incident-001";
@@ -166,8 +182,8 @@ public class ReconstructionServiceTests
             IncidentId = id,
             Window = new ReconstructWindowDto
             {
-                From = "2026-03-15T13:00:00Z",
-                To = "2026-03-15T16:00:00Z"
+                Start = "2026-03-15T13:00:00Z",
+                End = "2026-03-15T16:00:00Z"
             }
         });
 
@@ -240,7 +256,7 @@ public class ReconstructionServiceTests
 
         await _sut.ReconstructAsync(new ReconstructRequest
         {
-            Window = new ReconstructWindowDto { From = "2026-03-15T14:00:00Z", To = "2026-03-15T15:00:00Z" },
+            Window = new ReconstructWindowDto { Start = "2026-03-15T14:00:00Z", End = "2026-03-15T15:00:00Z" },
             Services = services
         });
 
@@ -261,7 +277,7 @@ public class ReconstructionServiceTests
 
         await _sut.ReconstructAsync(new ReconstructRequest
         {
-            Window = new ReconstructWindowDto { From = "2026-03-15T14:00:00Z", To = "2026-03-15T15:00:00Z" },
+            Window = new ReconstructWindowDto { Start = "2026-03-15T14:00:00Z", End = "2026-03-15T15:00:00Z" },
             Services = []
         });
 
@@ -451,8 +467,8 @@ public class ReconstructionServiceTests
         IncidentId = incidentId,
         Window = new ReconstructWindowDto
         {
-            From = $"2026-03-15T{fromTime}:00Z",
-            To = $"2026-03-15T{toTime}:00Z"
+            Start = $"2026-03-15T{fromTime}:00Z",
+            End = $"2026-03-15T{toTime}:00Z"
         }
     };
 

@@ -23,6 +23,8 @@
     <ProjectReference Include="..\..\src\IncidentTimeline.Reconstruction\IncidentTimeline.Reconstruction.csproj" />
     <ProjectReference Include="..\..\src\IncidentTimeline.Core\IncidentTimeline.Core.csproj" />
     <ProjectReference Include="..\..\src\IncidentTimeline.Sanitization\IncidentTimeline.Sanitization.csproj" />
+    <ProjectReference Include="..\..\src\IncidentTimeline.Ingestion\IncidentTimeline.Ingestion.csproj" />
+    <ProjectReference Include="..\..\src\IncidentTimeline.Connectors\IncidentTimeline.Connectors.csproj" />
   </ItemGroup>
 
 </Project>

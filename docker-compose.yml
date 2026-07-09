@@ -24,6 +24,10 @@ services:
       ASPNETCORE_ENVIRONMENT: Production
       MongoDb__ConnectionString: mongodb://mongodb:27017
       MongoDb__DatabaseName: incident_timeline
+      MongoConnector__ConnectionString: mongodb://mongodb:27017
+      MongoConnector__DatabaseName: incident_timeline
+      MongoConnector__DefaultCollection: app-logs
+      MongoConnector__TimeoutSeconds: "10"
     depends_on:
       - mongodb
 

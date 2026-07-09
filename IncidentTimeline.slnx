@@ -1,6 +1,7 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/IncidentTimeline.Api/IncidentTimeline.Api.csproj" />
+    <Project Path="src/IncidentTimeline.Connectors/IncidentTimeline.Connectors.csproj" />
     <Project Path="src/IncidentTimeline.Core/IncidentTimeline.Core.csproj" />
     <Project Path="src/IncidentTimeline.Ingestion/IncidentTimeline.Ingestion.csproj" />
     <Project Path="src/IncidentTimeline.Normalization/IncidentTimeline.Normalization.csproj" />
@@ -9,6 +10,7 @@
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/IncidentTimeline.Api.Tests/IncidentTimeline.Api.Tests.csproj" />
+    <Project Path="tests/IncidentTimeline.Connectors.Tests/IncidentTimeline.Connectors.Tests.csproj" />
     <Project Path="tests/IncidentTimeline.Ingestion.Tests/IncidentTimeline.Ingestion.Tests.csproj" />
     <Project Path="tests/IncidentTimeline.Normalization.Tests/IncidentTimeline.Normalization.Tests.csproj" />
     <Project Path="tests/IncidentTimeline.Reconstruction.Tests/IncidentTimeline.Reconstruction.Tests.csproj" />
