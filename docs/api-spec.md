@@ -83,6 +83,7 @@ Deduplication happens at ingestion time. Before persisting each event, ingestion
 |--------|-----------|
 | `400` | Missing required fields, unparseable timestamp, empty events array |
 | `422` | Unknown `source` value |
+| `413` | Batch exceeds the configured `maxItems` cap (default 1000, configurable) |
 
 ---
 
@@ -381,6 +382,7 @@ Same response shape as `POST /incidents/reconstruct`. The caller cannot distingu
 | `422` | A pulled event has an unrecognized `source` value |
 | `502` | Connector source unreachable |
 | `504` | Connector pull timed out |
+| `413` | Pulled batch exceeds the configured `maxItems` cap (default 1000, configurable) — see `dev_notes.md` item **T** for a known pagination-related caveat on busy pull windows |
 
 ---
 

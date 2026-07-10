@@ -370,6 +370,19 @@ public class IncidentsControllerTests
     }
 
     [Fact]
+    public async Task ReconstructFromConnector_MaxItemsExceeded_Returns413()
+    {
+        _pullService
+            .Setup(s => s.ReconstructFromConnectorAsync(It.IsAny<PullReconstructRequest>(), default))
+            .ThrowsAsync(new MaxItemsExceededException(1001, 1000));
+
+        var result = await _sut.ReconstructFromConnector(PullRequest(), default);
+
+        var objectResult = Assert.IsType<ObjectResult>(result);
+        Assert.Equal(StatusCodes.Status413PayloadTooLarge, objectResult.StatusCode);
+    }
+
+    [Fact]
     public async Task ReconstructFromConnector_MalformedPulledTimestamp_Returns400()
     {
         _pullService
