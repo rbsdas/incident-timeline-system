@@ -70,6 +70,10 @@ public class IncidentsController(
         {
             return BadRequest(new { error = ex.Message });
         }
+        catch (MaxItemsExceededException ex)
+        {
+            return StatusCode(StatusCodes.Status413PayloadTooLarge, new { error = ex.Message });
+        }
     }
 
     private IActionResult? ValidateWindow(ReconstructWindowDto? window)

@@ -1,9 +1,11 @@
 using IncidentTimeline.Core.Models;
 using IncidentTimeline.Core.Services;
+using IncidentTimeline.Ingestion.Configuration;
 using IncidentTimeline.Ingestion.Dtos;
 using IncidentTimeline.Ingestion.Exceptions;
 using IncidentTimeline.Ingestion.Repositories;
 using IncidentTimeline.Ingestion.Services;
+using Microsoft.Extensions.Options;
 using Moq;
 
 namespace IncidentTimeline.Ingestion.Tests;
@@ -19,7 +21,10 @@ public class IngestionServiceTests
         _normalizationMock
             .Setup(n => n.NormalizeAll(It.IsAny<IReadOnlyList<IncidentEvent>>()))
             .Returns<IReadOnlyList<IncidentEvent>>(e => e);
-        _sut = new IngestionService(_repoMock.Object, _normalizationMock.Object);
+        _sut = new IngestionService(
+            _repoMock.Object,
+            _normalizationMock.Object,
+            Options.Create(new IngestionSettings()));
     }
 
     [Fact]
@@ -120,6 +125,48 @@ public class IngestionServiceTests
 
         Assert.Equal(3, result.Ingested);
         Assert.Equal(2, result.DuplicatesDropped);
+    }
+
+    [Fact]
+    public async Task IngestAsync_BatchOverMaxItems_ThrowsMaxItemsExceededException()
+    {
+        var events = Enumerable.Range(0, 1001).Select(_ => ValidDto()).ToList();
+
+        var ex = await Assert.ThrowsAsync<MaxItemsExceededException>(() => _sut.IngestAsync(events));
+
+        Assert.Equal(1001, ex.Count);
+        Assert.Equal(1000, ex.MaxItems);
+        _repoMock.Verify(
+            r => r.BulkInsertAsync(It.IsAny<IReadOnlyList<IncidentEvent>>(), default),
+            Times.Never);
+    }
+
+    [Fact]
+    public async Task IngestAsync_BatchAtMaxItems_IsAccepted()
+    {
+        _repoMock.Setup(r => r.BulkInsertAsync(It.IsAny<IReadOnlyList<IncidentEvent>>(), default))
+                 .ReturnsAsync((1000, 0));
+
+        var events = Enumerable.Range(0, 1000).Select(_ => ValidDto()).ToList();
+        var result = await _sut.IngestAsync(events);
+
+        Assert.Equal(1000, result.Ingested);
+    }
+
+    [Fact]
+    public async Task IngestAsync_MaxItemsConfiguredLower_SmallerBatchRejected()
+    {
+        var sut = new IngestionService(
+            _repoMock.Object,
+            _normalizationMock.Object,
+            Options.Create(new IngestionSettings { MaxItems = 5 }));
+
+        var events = Enumerable.Range(0, 6).Select(_ => ValidDto()).ToList();
+
+        var ex = await Assert.ThrowsAsync<MaxItemsExceededException>(() => sut.IngestAsync(events));
+
+        Assert.Equal(6, ex.Count);
+        Assert.Equal(5, ex.MaxItems);
     }
 
     private static IngestEventDto ValidDto() => new()

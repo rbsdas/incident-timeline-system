@@ -428,8 +428,10 @@ structure regardless of ingestion mode.
 Error responses include `502` (connector unreachable) and `504` (connector
 pull timed out), plus `400` (missing/invalid window, unknown connector type,
 or a pulled event with an unparseable/missing timestamp), `404` (`incidentId`
-provided but not found), and `422` (a pulled event has an unrecognized
-`source` value).
+provided but not found), `422` (a pulled event has an unrecognized
+`source` value), and `413` (pulled batch exceeds the configured `maxItems`
+cap — see `dev_notes.md` item **T** for a known pagination-related caveat on
+busy pull windows).
 
 **Persistence:** events fetched by a connector are written through the normal
 ingestion pipeline (dedup index included) into the `events` collection

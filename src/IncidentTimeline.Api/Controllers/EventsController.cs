@@ -28,5 +28,9 @@ public class EventsController(IIngestionService ingestionService) : ControllerBa
         {
             return UnprocessableEntity(new { error = ex.Message });
         }
+        catch (MaxItemsExceededException ex)
+        {
+            return StatusCode(StatusCodes.Status413PayloadTooLarge, new { error = ex.Message });
+        }
     }
 }

@@ -18,8 +18,14 @@
 - [x] **F** — Define LLM failure response: `ai: { "mode": "unavailable" }` not `ai: null`. → resolved: `ai.mode` is a 3-state enum (`confident`/`humble`/`unavailable`); see `design_document.md` §8.
 - [x] **G** — Add `eventId` to `triggerEvent` in the MVP `ai` response schema. → resolved, see `design_document.md` §8.
 - [x] **H** — Distinguish `ai: null` (not invoked) from `ai.mode: "unavailable"` (failed). → resolved together with F.
-- [ ] **I** — Add `maxItems: 1000` cap and 413 response to ingest endpoint spec. Must also apply
+- [x] **I** — Add `maxItems: 1000` cap and 413 response to ingest endpoint spec. Must also apply
   to pull-sourced ingestion (`POST /incidents/reconstruct/pull`), not just `POST /events/ingest`.
+  → resolved: `IngestionSettings.MaxItems` (default 1000, `IOptions`-configurable via the
+  `Ingestion` config section) is enforced once, inside `IngestionService.IngestAsync`, before any
+  mapping/normalization work — shared by both `POST /events/ingest` and
+  `POST /incidents/reconstruct/pull` since both funnel through `IIngestionService`. Over-cap
+  batches throw `MaxItemsExceededException`, mapped to HTTP 413 in both `EventsController` and
+  `IncidentsController`. See item **T** for a caveat this introduces for the pull-connector path.
 - [x] **D** — LLM context window strategy for large timelines. → resolved: no chunking/map-reduce at MVP, simple config-driven cap (`maxEventsForAnalysis`) prioritizing anomalous events, truncation reported. Chunked/hierarchical summarization deferred to Scaling Phase 1. See `design_document.md` §9.
 - [x] **O** — Typed exceptions for `IEventSourceConnector`: `ConnectorException` (abstract) →
   `ConnectorUnavailableException` (502) for driver connection/server-selection failures,
@@ -46,6 +52,36 @@
   incidentId-existence check would run before pulling from a potentially slow external source.
   Move the existence check earlier in `PullReconstructionService.ReconstructFromConnectorAsync`
   (before `connector.PullEventsAsync`) when this is picked up.
+- [ ] **T** — The new per-batch `maxItems` cap (item I) interacts with the pagination-less Mongo
+  connector (item S's underlying `Find().ToListAsync()` — see Parked Item 6's "Mongo connector —
+  known limitations" note): a busy window that would have returned more than `maxItems` pulled
+  documents now fails the entire `POST /incidents/reconstruct/pull` call outright with 413,
+  rather than gracefully paginating or truncating. Not a regression — an unbounded pull was
+  already a latent risk before the cap existed — but the cap makes the failure mode explicit and
+  user-facing instead of silently loading everything. Do not implement pagination as part of
+  resolving this; the fix belongs alongside whichever future work adds real pagination/streaming
+  to `IEventSourceConnector` (flagged here, not scheduled). Separately, the 413 response body
+  currently only returns `{ error: "<message>" }`, matching this API's convention everywhere
+  else; `MaxItemsExceededException` carries `Count`/`MaxItems` as typed properties internally, so
+  exposing them as structured response fields (for a client that wants to auto-split and retry)
+  would be a controller-only change if ever picked up — not implemented now since no current
+  caller needs it and it would change the API's error-shape convention.
+- [x] **U** — App startup crash: `builder.Services.AddExceptionHandler<GlobalExceptionHandler>()`
+  combined with the parameterless `app.UseExceptionHandler()` throws `InvalidOperationException`
+  at startup ("Either the 'ExceptionHandlingPath' or the 'ExceptionHandler' property must be
+  set...") — a known ASP.NET Core inconsistency where `AddExceptionHandler<T>()` alone does not
+  satisfy the middleware's own startup guard (see dotnet/aspnetcore#50049). Present since the
+  global exception handler was added in PR #11 (`1b9fc6f`); never caught because the test suite
+  never exercises full app hosting startup. → resolved: added `builder.Services.AddProblemDetails();`
+  alongside the existing registration in `Program.cs`. Found and fixed incidentally while
+  manually verifying item I via a real `dotnet run` instance — flagging because it means the app
+  could not have started via `dotnet run`/Docker at all prior to this fix, despite the full test
+  suite passing.
+- [x] **V** — `docs/api-spec.md` §1 and §5's "Error responses" tables, and
+  `docs/design_document.md` §8's pull-endpoint error list, did not mention `413` even though item
+  I added a 413 response to both `POST /events/ingest` and `POST /incidents/reconstruct/pull`.
+  → resolved: added a `413 | Batch exceeds configured maxItems cap` row to both tables in
+  `api-spec.md` and to the error list in `design_document.md` §8.
 
 ### 🟢 Resolve before Scaling Phase 1
 - [ ] **K** — Define empty window response (200 + empty timeline, incident record still created).
@@ -257,6 +293,24 @@ Phase 1 adds rule-based detection.
 All conditions must be met for confident mode. Any failure → humble mode.
 
 **Humble mode behaviour:** AI explicitly states what is missing and surfaces the most anomalous event. Never guesses.
+
+---
+
+## 🧪 Tests to Add Later
+> Known test-coverage gaps, tracked deliberately rather than closed silently.
+> Each entry names the exact missing case and why existing tests don't already cover it.
+
+- [ ] `PullReconstructionService` has no test proving it propagates
+  `MaxItemsExceededException` unchanged from `ingestionService.IngestAsync`. This matters
+  because `PullReconstructionServiceTests.cs` already has an established pattern for exactly
+  this — `ReconstructFromConnectorAsync_InvalidTimestampFromIngestion_PropagatesUnchanged` and
+  `..._InvalidSourceFromIngestion_PropagatesUnchanged` both test that ingestion-thrown
+  exceptions surface unmodified through this service. `MaxItemsExceededException` is thrown
+  from the identical call site (`PullReconstructionService.cs:33`) but has no analogous test.
+  `IncidentsControllerTests.ReconstructFromConnector_MaxItemsExceeded_Returns413` doesn't
+  substitute for this — it mocks `IPullReconstructionService` directly, so it only proves the
+  controller's catch-mapping, not that the service layer actually lets the exception through
+  untouched.
 
 ---
 

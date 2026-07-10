@@ -199,6 +199,18 @@ response.
 
 ---
 
+## Documentation Scope Rule
+
+Whenever a change touches the API contract or a locked decision (new/changed
+endpoint behavior, request/response fields, error status codes, config
+options), **all three docs are in scope, not just `dev_notes.md`**:
+`docs/dev_notes.md`, `docs/design_document.md`, `docs/api-spec.md`. Don't
+resolve a `dev_notes.md` checklist item and leave `design_document.md`/
+`api-spec.md` describing the old behavior — update them in the same change,
+not as a follow-up item.
+
+---
+
 ## Seed Dataset
 File: `seed_events.json`
 32 events, 2 services (`payment-api`, `order-processor`), 2 sources (`logs`, `deployment`).

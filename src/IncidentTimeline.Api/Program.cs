@@ -5,6 +5,7 @@ using IncidentTimeline.Connectors.Services;
 using IncidentTimeline.Core.Configuration;
 using IncidentTimeline.Core.Infrastructure;
 using IncidentTimeline.Core.Services;
+using IncidentTimeline.Ingestion.Configuration;
 using IncidentTimeline.Ingestion.Repositories;
 using IncidentTimeline.Ingestion.Services;
 using IncidentTimeline.Normalization.Services;
@@ -22,8 +23,12 @@ builder.Services.AddSwaggerGen();
 
 // Global exception handling — catches anything the controller's typed catches don't (raw
 // MongoException, ArgumentException, etc.) and returns a generic 500 instead of leaking
-// framework/default error output.
+// framework/default error output. AddProblemDetails() is required here even though it's
+// unused directly — the parameterless app.UseExceptionHandler() throws at startup without
+// it or an ExceptionHandlingPath/ExceptionHandler set, regardless of AddExceptionHandler<T>()
+// (see dotnet/aspnetcore#50049).
 builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
+builder.Services.AddProblemDetails();
 
 // MongoDB
 builder.Services.Configure<MongoDbSettings>(
@@ -48,6 +53,8 @@ builder.Services.AddSingleton<MongoDbIndexInitializer>();
 builder.Services.AddSingleton<INormalizationService, NormalizationService>();
 
 // Ingestion
+builder.Services.Configure<IngestionSettings>(
+    builder.Configuration.GetSection("Ingestion"));
 builder.Services.AddSingleton<IEventRepository, MongoEventRepository>();
 builder.Services.AddSingleton<IIngestionService, IngestionService>();
 
