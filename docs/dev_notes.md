@@ -296,6 +296,24 @@ All conditions must be met for confident mode. Any failure → humble mode.
 
 ---
 
+## 🧪 Tests to Add Later
+> Known test-coverage gaps, tracked deliberately rather than closed silently.
+> Each entry names the exact missing case and why existing tests don't already cover it.
+
+- [ ] `PullReconstructionService` has no test proving it propagates
+  `MaxItemsExceededException` unchanged from `ingestionService.IngestAsync`. This matters
+  because `PullReconstructionServiceTests.cs` already has an established pattern for exactly
+  this — `ReconstructFromConnectorAsync_InvalidTimestampFromIngestion_PropagatesUnchanged` and
+  `..._InvalidSourceFromIngestion_PropagatesUnchanged` both test that ingestion-thrown
+  exceptions surface unmodified through this service. `MaxItemsExceededException` is thrown
+  from the identical call site (`PullReconstructionService.cs:33`) but has no analogous test.
+  `IncidentsControllerTests.ReconstructFromConnector_MaxItemsExceeded_Returns413` doesn't
+  substitute for this — it mocks `IPullReconstructionService` directly, so it only proves the
+  controller's catch-mapping, not that the service layer actually lets the exception through
+  untouched.
+
+---
+
 ## 🗓 Stage Summary
 
 | Stage | Focus | Duration |
