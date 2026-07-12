@@ -34,6 +34,7 @@ it must never be part of the reconstruction itself.
 | Timeline storage | Never embedded in incident document — assembled at query time from events collection |
 | Event-to-incident relationship | Re-query by window at read time — events are never tagged with incidentId |
 | Deduplication ownership | Ingestion only — unique compound index on `{ timestamp, source, service, message }`. Normalization owns no dedup logic. |
+| Secrets (API keys, tokens) | Never in `appsettings.json` — `dotnet user-secrets` for Development, `Section__Key` env var convention (e.g. `Anthropic__ApiKey`) for other environments. Same convention already used for `MongoConnector__*`. |
 
 ---
 
@@ -131,7 +132,20 @@ current window, even after a window update.
 
 ## Key Interfaces
 - `IIncidentAIService` — abstraction over LLM provider (MVP+). Swappable
-  without architectural change (one class swap: Anthropic → OpenAI).
+  without architectural change (one class swap: Anthropic → OpenAI). Returns
+  `AIResult` (defined in `IncidentTimeline.Core.Models`, not `Sanitization`
+  — `Incident.Ai` lives in `Core` and `Core` must stay dependency-free, so
+  `Sanitization` has a `ProjectReference` to `Core`, never the reverse).
+  `AIResult` is a three-mode type (`confident` / `humble` / `unavailable`).
+  Unlike other domain fields in this codebase (`source`, `type` are plain
+  validated strings, not enums), `AIMode` **is** a real C# enum — deliberate
+  exception, since code (the dual-mode gate) constructs it directly. This
+  requires **both** `[BsonRepresentation(BsonType.String)]` on the property
+  and `[JsonConverter(typeof(JsonStringEnumConverter<AIMode>))]` on the enum
+  declaration, or it silently serializes as an int on one side or the other.
+  Only the reconstruct (write) path calls `AnalyzeAsync` — read endpoints
+  (`GET /incidents/{id}`) surface the persisted `Incident.Ai` value and never
+  re-invoke the AI service.
 - `IEventSourceConnector` — abstraction over event pull sources (MVP+).
   First implementation: MongoDB connector. Each connector knows how to
   reach a specific source type and pull events for a given window.
@@ -201,7 +215,15 @@ future components added at MVP, Scaling Phase 1, and beyond.
 
 **Framework:** xUnit. Use a real MongoDB instance via docker-compose for
 integration tests. Unit tests must not depend on a running database — use
-interfaces and mock dependencies.
+interfaces and mock dependencies. Same rule for any external network
+dependency (e.g. the Anthropic API): unit tests must not make real calls.
+
+**External SDK clients with no interface or virtual members** (e.g. the
+Anthropic SDK's `AnthropicClient`) must be wrapped in a small project-owned
+interface (e.g. `IAnthropicMessagesClient`) so the service that uses it stays
+fully mockable. The thin adapter implementing that interface is deliberately
+NOT unit tested (no branching logic to cover) — verify it with one manual
+smoke test against the real API before merge instead.
 
 **When to write tests:** alongside the feature, not after. Do not generate
 a component implementation without generating its test project in the same
