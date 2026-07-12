@@ -58,7 +58,7 @@ Deduplication happens at ingestion time. Before persisting each event, ingestion
 | `events[].source` | enum | ✅ | `logs`, `deployment`. `queue` added at MVP |
 | `events[].service` | string | ✅ | e.g. `payment-api`, `order-processor` |
 | `events[].type` | string | ✅ | `info`, `warn`, `error` for logs; `deploy_start`, `deploy_complete` for deployment |
-| `events[].message` | string | ✅ | Human-readable summary only — not raw stack traces. Part of the dedup index; values over 1024 bytes risk false duplicate matches. |
+| `events[].message` | string | ✅ | Human-readable summary only — not raw stack traces. Part of the dedup index; keep it short. No length cap is currently enforced by the API (see `dev_notes.md` item W). |
 | `events[].anomaly` | bool | ❌ | Seed/test use only. Ignored if absent. Never a required field. |
 
 #### Response `200 OK`
@@ -392,6 +392,8 @@ Same response shape as `POST /incidents/reconstruct`. The caller cannot distingu
 - Events within 500ms of each other should be treated as potentially concurrent — ordering within that threshold is not guaranteed to be meaningful.
 - The `anomaly` field on ingested events is optional and for seed/test use only. The ingestion DTO must never require it.
 - The `ai` field is always present in the reconstruct response at POC — always `null`. This keeps the response shape stable when the AI layer is added at MVP.
+- Data reaching the AI layer (MVP+) is sanitized by `ISanitizationService` before the LLM call. Sanitization is **best-effort regex-based PII detection, not a completeness guarantee** — it covers email addresses, phone numbers, IP addresses, and secrets/tokens (`Bearer` tokens, `key=`/`token=`/`secret=`-style assignments, common credential prefixes). It does not catch every possible PII shape (e.g. SSNs, credit card numbers, internal hostnames, or generic user identifiers are not currently detected).
+- `ISanitizationService.Sanitize` already runs on every `POST /incidents/reconstruct` and `/reconstruct/pull` call, but its output has no live consumer until the AI layer (feature 10) is wired up — the LLM call site is still commented out. This endpoint's own `timeline`/`message` fields are built from the raw, unsanitized events regardless; sanitization does not affect this endpoint's response today.
 - The `timeline` array in all responses is assembled at request time by querying the events collection. It is never stored on the incident document. The incident document stores metadata and cached counts only.
 - Events never carry an `incidentId` field. The relationship between an event and an incident is the reconstruction window query — established at read time, not at ingestion time.
 - `GET /incidents/{id}` and `POST /incidents/reconstruct` return the same response shape. This is intentional — clients can re-display a stored incident without calling reconstruct again.

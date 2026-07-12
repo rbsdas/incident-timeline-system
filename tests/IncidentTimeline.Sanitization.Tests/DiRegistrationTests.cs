@@ -7,16 +7,16 @@ namespace IncidentTimeline.Sanitization.Tests;
 public class DiRegistrationTests
 {
     [Fact]
-    public void ISanitizationService_ResolvesAsSanitizationServiceStub()
+    public void ISanitizationService_ResolvesAsSanitizationService()
     {
         var services = new ServiceCollection();
         services.AddLogging();
-        services.AddSingleton<ISanitizationService, SanitizationServiceStub>();
+        services.AddSingleton<ISanitizationService, SanitizationService>();
 
         var provider = services.BuildServiceProvider();
         var resolved = provider.GetRequiredService<ISanitizationService>();
 
-        Assert.IsType<SanitizationServiceStub>(resolved);
+        Assert.IsType<SanitizationService>(resolved);
     }
 
     [Fact]
@@ -24,7 +24,7 @@ public class DiRegistrationTests
     {
         var services = new ServiceCollection();
         services.AddLogging();
-        services.AddSingleton<ISanitizationService, SanitizationServiceStub>();
+        services.AddSingleton<ISanitizationService, SanitizationService>();
 
         var provider = services.BuildServiceProvider();
         var first = provider.GetRequiredService<ISanitizationService>();

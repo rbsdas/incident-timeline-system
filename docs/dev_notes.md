@@ -42,7 +42,9 @@
   call chain as "malformed pulled document."
 - [ ] **P** — Add `PATCH /incidents/{id}` for metadata-only updates (severity, notes, discoveredBy).
 - [ ] **Q** — Add `DELETE /incidents/{id}` to spec.
-- [ ] **R** — Add explicit PII disclaimer to API docs: sanitization is best-effort, not guaranteed.
+- [x] **R** — Add explicit PII disclaimer to API docs: sanitization is best-effort, not guaranteed.
+  → resolved: added to `api-spec.md`'s "Notes for implementation" alongside the `ISanitizationService`
+  implementation itself (item **9** — see Parked Item 10 for the full category scope decision).
 - [ ] **S** — `POST /incidents/reconstruct/pull` resolves the connector, pulls from the external
   source, and writes through ingestion *before* `ReconstructionService.ReconstructAsync` checks
   whether the supplied `incidentId` actually exists (that check is what turns a bad `incidentId`
@@ -82,6 +84,38 @@
   I added a 413 response to both `POST /events/ingest` and `POST /incidents/reconstruct/pull`.
   → resolved: added a `413 | Batch exceeds configured maxItems cap` row to both tables in
   `api-spec.md` and to the error list in `design_document.md` §8.
+- [ ] **W** — `IngestEventDto.Message` has no length validation (no `[MaxLength]`/`[StringLength]`)
+  despite CLAUDE.md's documented `message`-length convention tied to MongoDB's unique compound
+  dedup index (`{ timestamp, source, service, message }`). Nothing in the ingestion pipeline
+  (`IngestEventDto` → `IngestionService.Map` → `MongoEventRepository.BulkInsertAsync`) enforces
+  this at any layer — a caller can ingest an arbitrarily long `message` today. Discovered
+  incidentally while answering a question during the `ISanitizationService` (item 9) closeout
+  review — unrelated to sanitization itself (`SanitizationService` has no length-based logic; it
+  scans/redacts `message`/`detail` in full regardless of size, so this isn't a sanitization bug).
+
+  **Correction to the original rationale, surfaced during the same review:** the "1024-byte limit
+  → false duplicate matches" framing describes pre-4.4 MongoDB behavior (a hard index-key-length
+  limit that, if disabled via `failIndexKeyTooLong: false`, would silently exclude an oversized
+  key from the unique index rather than reject the insert — letting a genuine duplicate slip past
+  dedup undetected, not cause a false *positive* match). MongoDB removed that hard limit in 4.4+.
+  This project's `docker-compose.yml` pins **`mongo:7.0`**, so on the version actually run here,
+  an oversized `message` indexes and dedups normally with no special DB-level failure mode at
+  all — this was corrected in `CLAUDE.md`, this file's own Schema Rules section, and
+  `design_document.md`'s `message` field rule, plus the `api-spec.md` ingest table row, to stop
+  repeating the stale claim. The C# validation gap is real and worth closing regardless of
+  MongoDB version (oversized index keys still bloat the index and hurt comparison performance),
+  but the specific failure mode originally cited no longer applies to this project's pinned
+  MongoDB version.
+
+  **When picked up, resolution should include:**
+  1. Add an explicit length guard (e.g. `[MaxLength(1024)]` or equivalent validation) to
+     `IngestEventDto.Message` only — `detail` is deliberately unconstrained per CLAUDE.md and
+     should stay that way.
+  2. **Empirically verify against the real container** (`docker-compose up mongodb`, insert a
+     matching pair of >1024-byte duplicate documents directly and via the ingest endpoint) rather
+     than relying on documented MongoDB version history alone — confirm dedup actually behaves as
+     expected on `mongo:7.0` before closing this item, since the "should be fine on 7.0" reasoning
+     above hasn't been tested against this project's actual container.
 
 ### 🟢 Resolve before Scaling Phase 1
 - [ ] **K** — Define empty window response (200 + empty timeline, incident record still created).
@@ -235,6 +269,99 @@ future use of the Mongo connector against real, uncontrolled data — resolve:
 
 ---
 
+### 10. PII Scrubbing — Category Landscape (`ISanitizationService`, MVP feature 9)
+**Action at:** Implemented at MVP (see Locked Decisions). This entry is reference material
+for the categories considered and deferred, same pattern as Parked Item 6's connector landscape.
+
+**Implemented at MVP:** email addresses, phone numbers, IP addresses (all three carried over
+from the POC stub's detection-only regexes, now actually redacted), plus **secrets/tokens**
+(`Bearer` tokens, `key=`/`token=`/`secret=`/`password=`-style assignments, and known credential
+prefixes like `AKIA`/`sk_live_`/`sk_test_`/`gh[pousr]_`). Secrets/tokens was added beyond the
+original 3-category stub scope because backend service-log error messages and stack traces are
+a more realistic leak vector for this system than phone numbers, and the regex-per-category
+design (one `GeneratedRegex` + placeholder + log call) makes each additional category cheap —
+this one was cheap enough to include now rather than defer.
+
+**Considered and deferred — not cheap enough to add now:**
+- **SSN / credit-card number patterns** — real false-positive risk against order IDs,
+  timestamps, and other numeric log content without careful tuning. Unlike the 4 implemented
+  categories, a naive regex here would misfire often enough to need real validation work
+  (checksum digits, context heuristics), not a copy-paste addition.
+- **Internal hostname redaction** — no well-defined regex shape to key off (unlike email/IP/
+  secrets, which have recognizable formats). Would need a configured list of internal domain
+  suffixes or naming conventions to match against, which doesn't exist yet.
+- **Generic user-identifier redaction** — same problem as hostnames: no structural pattern to
+  detect a "user identifier" in arbitrary log text without false-positiving on service names,
+  event types, or other legitimate short tokens.
+
+**Known limitation — bare `token=`/`secret=`-style words over-redact regardless of context:**
+The secret/token pattern requires a word boundary before its trigger word, so compound
+identifiers like `cache_key=`/`sort_key=`/`correlation_token=` are safe — the underscore before
+the trigger word blocks the boundary, and there's no bare `key` alternative in the pattern (only
+`api_key`/`access_token` compounds). But a **bare**, whitespace-or-line-start-preceded
+`token=`/`secret=`/`password=`/`passwd=`/`pwd=` still matches unconditionally — including
+legitimate non-credential values like pagination/continuation tokens (e.g. `"Continuation
+token=abc123xyz for next page"`, common in S3/Kafka-style logs) or idempotency tokens. Pinned
+down with tests (`Sanitize_BareTokenInBenignPaginationContext_IsStillRedacted`,
+`Sanitize_BareTokenInIdempotencyContext_IsStillRedacted`,
+`Sanitize_CompoundIdentifierWithKeySuffix_IsNotRedacted` in
+`tests/IncidentTimeline.Sanitization.Tests/SanitizationServiceTests.cs`) rather than fixed —
+narrowing the pattern to require a credential-associated qualifier (e.g. `auth_token`/
+`session_token` instead of bare `token`) is a real design change, not a copy-paste fix, and is
+left for a future pass if it proves to matter against real log data.
+
+**Coverage gap found and closed during review:** the initial test pass exercised the generic
+`key=`/`token=` assignment branch and the `Bearer` branch, but the three explicit credential-
+prefix alternatives (`AKIA[0-9A-Z]{16}`, `sk_(live|test)_...`, `gh[pousr]_...`) and the `{8,}`
+length threshold on the generic branch had zero test coverage — the regex existed but was never
+actually exercised. Closed with `Sanitize_AwsAccessKeyId_IsRedacted`,
+`Sanitize_StripeTestSecretKey_IsRedacted`, `Sanitize_GitHubPersonalAccessToken_IsRedacted`,
+`Sanitize_SecretValueBelowLengthThreshold_IsNotRedacted`, and
+`Sanitize_SecretValueAtLengthThreshold_IsRedacted`. The length thresholds themselves (8/10/16/
+10/20 chars per sub-pattern) remain heuristic and unvalidated against a real credential corpus —
+tests confirm the code does what was written, not that the thresholds are the right ones.
+
+**Completeness gap found and closed:** the secret/token value charset (`[A-Za-z0-9\-_\.]`) only
+covered the base64url alphabet, not standard base64, which also uses `+`, `/`, and `=` padding.
+A `+` within the first 8 required characters made the whole match fail (the entire secret leaked
+unredacted); a `+` after 8+ valid characters truncated the match at that point (only the prefix
+got redacted, the rest leaked in plaintext). Widened the charset to
+`[A-Za-z0-9\-_\.+/=]` in both the generic assignment branch and the `Bearer` branch. Two
+non-obvious consequences of that widening, both handled deliberately rather than left as new
+bugs:
+- The `Bearer` branch's trailing `\b` had to be **removed**. `\b` requires a `\w`/`\W`
+  transition; since `+`/`/`/`=` are non-word characters, keeping the anchor would make the
+  engine backtrack past legitimate trailing base64 padding (e.g. `"=="`) hunting for a boundary —
+  reintroducing the exact truncation bug this fix closes, just relocated to the Bearer branch. A
+  side effect: a Bearer token immediately followed by sentence-ending punctuation with no space
+  (e.g. `"...Bearer abc123XYZ."` — no space before the period) will now have that trailing
+  character swallowed into the redaction. Low severity (cosmetic — a period disappearing into
+  `[REDACTED_SECRET]`), not tested, judged not worth the added pattern complexity to avoid.
+- The generic assignment branch gained a `(?!/)` guard immediately after the separator. Without
+  it, widening the charset to include `/` would make `"token=/api/v2/refresh"` (a URL/callback
+  path, not a secret) match too — a real, plausible false-positive class (redirect URLs,
+  callback endpoints, refresh paths logged near the word "token"). Chose to exclude values
+  starting with `/` rather than accept that false-positive surface; the tradeoff is a base64
+  value that coincidentally starts with `/` won't be caught. Pinned down with
+  `Sanitize_TokenFollowedByUrlPath_IsNotRedacted`. Note: the guard only excludes a leading
+  `/` — a value starting with `.` (e.g. `token=./config`) or `-` (e.g. `token=--verbose`)
+  could hit the same false-positive class but isn't excluded; left alone since it wasn't part
+  of the reported gap.
+
+Closed with `Sanitize_Base64SecretWithPlusInFirstEightChars_IsFullyRedacted`,
+`Sanitize_Base64SecretWithPlusAfterEightValidChars_IsFullyRedacted`,
+`Sanitize_SecretWithBase64Padding_IsFullyRedacted`,
+`Sanitize_BearerTokenWithBase64Padding_IsFullyRedacted`, and
+`Sanitize_TokenFollowedByUrlPath_IsNotRedacted`.
+
+**Why this matters:** `docs/architecture.md` and `docs/architecture.html` independently described
+MVP sanitization as covering "service credentials, user identifiers, internal hostnames, and
+regulated data fields" — broader than `design_document.md` ever specified. Both were corrected
+to list the 4 categories actually implemented (see item **R** above) rather than silently
+narrowing scope without a record of what was considered.
+
+---
+
 ## ✅ Locked Decisions
 
 | Decision | Choice | Rationale |
@@ -264,10 +391,19 @@ future use of the Mongo connector against real, uncontrolled data — resolve:
 
 ### `message` field
 Must be a human-readable summary only — not a raw stack trace or extended
-error dump. The `message` field is part of the deduplication index. Very long
-values risk exceeding MongoDB's 1024-byte index field limit and can cause
-false duplicate matches. If extended detail (stack traces, raw payloads) is
-needed, store it in a separate optional `detail` field — not in `message`.
+error dump. The `message` field is part of the deduplication index (unique
+compound index on `{ timestamp, source, service, message }`). MongoDB 7.0
+(pinned in `docker-compose.yml`) removed the historical ~1024-byte hard
+index-key-length limit in 4.4+, so an oversized `message` indexes and dedups
+normally today rather than hitting a DB-level failure — the original risk
+this rule described (pre-4.4 MongoDB silently excluding an oversized key
+from the unique index, letting a genuine duplicate slip past dedup
+undetected) doesn't apply to the version this project runs, but keep
+`message` short anyway: oversized index keys still bloat the index and hurt
+comparison performance, and nothing in the ingestion code enforces a length
+cap either way (see item **W**). If extended detail (stack traces, raw
+payloads) is needed, store it in a separate optional `detail` field — not in
+`message`.
 
 ### `incidentId` on events
 Events never carry an `incidentId` field. The relationship between an event

@@ -50,10 +50,20 @@ it must never be part of the reconstruction itself.
 
 ### ⚠️ `message` field rule
 `message` must be a human-readable summary — not a raw stack trace or extended
-error dump. It is part of the deduplication index. Values exceeding MongoDB's
-1024-byte index field limit cause false duplicate matches. If extended detail
-(stack traces, raw payloads) is needed, use a separate optional `detail` field.
-Never put stack traces in `message`.
+error dump. It is part of the deduplication index (unique compound index on
+`{ timestamp, source, service, message }`). Keep it short regardless of the
+note below: MongoDB 7.0 (the version pinned in `docker-compose.yml`) removed
+the historical ~1024-byte hard index-key-length limit in 4.4+, so an
+oversized `message` indexes and dedups normally today rather than hitting a
+DB-level failure — but pre-4.4 MongoDB (or a downgrade) would silently
+exclude an oversized key from the unique index instead of rejecting the
+insert, letting a genuine duplicate slip past dedup undetected. Oversized
+index keys also bloat the index and hurt comparison performance regardless
+of version. **Nothing in the ingestion code currently enforces a length cap**
+— this is a documented convention, not a guarded invariant (see
+`dev_notes.md` item W). If extended detail (stack traces, raw payloads) is
+needed, use a separate optional `detail` field. Never put stack traces in
+`message`.
 
 ### ⚠️ `anomaly` field — ingestion contract rule
 `anomaly` is pre-marked in the seed dataset for testing only. In production,
