@@ -125,7 +125,18 @@ AIResult ai                     = await _aiService.AnalyzeAsync(sanitized, conte
 
 At POC: passive stub — logs what it would strip, no real scrubbing. Registered
 via DI so the interface and call site are real from day one. At MVP: replaced
-with full PII scrubbing implementation — no call-site changes needed.
+with a real `SanitizationService` — no call-site changes needed, per the
+interface design above. Implementation is regex-based redaction of 4
+categories in `message`/`detail`: email addresses, phone numbers, IP
+addresses, and secrets/tokens (`Bearer` tokens, `key=`/`token=`/`secret=`/
+`password=`-style assignments, common credential prefixes). Each match is
+replaced with a category placeholder (e.g. `[REDACTED_EMAIL]`) and logged for
+audit purposes. Best-effort, not a completeness guarantee — see
+`dev_notes.md` Parked Item 10 for categories considered and deferred (SSN/
+credit-card, internal hostnames, generic user identifiers). Only `message`
+and `detail` are scanned — `incidentId`, `service`, `source`, `type`, and
+`services` are structural/enum-like fields, assumed to never carry PII, and
+are passed through unscanned.
 Positioned as a product feature — enterprise customers require data residency
 guarantees.
 
@@ -187,10 +198,15 @@ adding one later costs nothing and isn't worth doing speculatively now.
 
 **`message` field rule:** `message` must be a human-readable summary only —
 not a raw stack trace or extended error dump. The `message` field is part of
-the deduplication index; very long values risk exceeding MongoDB's 1024-byte
-index field limit and can cause false duplicate matches. If extended detail
-(stack traces, raw payloads) is needed, store it in a separate optional
-`detail` field — not in `message`.
+the deduplication index (unique compound index on `{ timestamp, source,
+service, message }`). MongoDB 7.0 (pinned in `docker-compose.yml`) removed
+the historical ~1024-byte hard index-key-length limit in 4.4+, so an
+oversized `message` doesn't hit a DB-level failure on the version this
+project runs — but oversized index keys still bloat the index and hurt
+comparison performance, and nothing in the ingestion code enforces a length
+cap either way (see `dev_notes.md` item **W**). If extended detail (stack
+traces, raw payloads) is needed, store it in a separate optional `detail`
+field — not in `message`.
 
 **`incidentId` — does not exist on event documents:** events are never tagged
 with an incident. The relationship between an event and an incident is
@@ -601,6 +617,11 @@ applies to POC, MVP, Scaling, and all future components.
 - Incident record (window update): after a window update, `GET /incidents/{id}/events`
   returns events matching the NEW window, not the original window — key
   correctness invariant for the re-query-by-window model
+- Sanitization: each of the 4 PII categories (email, phone, IP, secrets/tokens) redacted
+  in `message` and in `detail`; non-PII fields preserved on a redacted event; clean events
+  pass through unchanged with no log emitted; known limitation covered explicitly — a bare,
+  context-free `token=`/`secret=`-style value is redacted even when not a credential (see
+  `dev_notes.md` Parked Item 10), while compound identifiers like `cache_key=` are not
 
 ---
 

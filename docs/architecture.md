@@ -62,7 +62,7 @@ Queries the `events` collection by incident window (start/end timestamps) and op
 
 A domain service — not ASP.NET Core HTTP middleware — that sits at the boundary between the deterministic pipeline and the AI layer. Called explicitly in the reconstruction pipeline immediately before `IIncidentAIService.AnalyzeAsync`. Operates on typed objects: `ReconstructedTimeline` in, `SanitizedTimeline` out. The type distinction makes it impossible to accidentally pass an unsanitized timeline to the LLM — the compiler enforces the sanitization step.
 
-At POC it is a passive stub — registered via DI, logs what it would strip, no real scrubbing. At MVP it implements full PII scrubbing: service credentials, user identifiers, internal hostnames, and regulated data fields are stripped or masked before any data leaves the infrastructure.
+At POC it is a passive stub — registered via DI, logs what it would strip, no real scrubbing. At MVP it implements regex-based redaction across 4 categories — email addresses, phone numbers, IP addresses, and secrets/tokens (Bearer tokens, `key=`/`token=`/`secret=`-style assignments, common credential prefixes) — replacing matches with a category placeholder before any data leaves the infrastructure. Best-effort, not a completeness guarantee; SSN/credit-card, internal hostnames, and generic user identifiers were considered and deferred (see `dev_notes.md` Parked Item 10).
 
 The sanitization layer is a product feature, not just a safeguard. Enterprise customers require data residency guarantees, and positioning it as a named, configurable pipeline component demonstrates architectural maturity.
 

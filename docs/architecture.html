@@ -753,7 +753,7 @@
       </div>
       <p>Operates on typed objects: <code>ReconstructedTimeline</code> in, <code>SanitizedTimeline</code> out. The type distinction makes it impossible to accidentally pass an unsanitized timeline to the LLM — the compiler enforces the sanitization step.</p>
       <p>At <strong>POC</strong>: passive stub — registered via DI, logs what it would strip, no real scrubbing.<br>
-      At <strong>MVP</strong>: full PII scrubbing — service credentials, user identifiers, internal hostnames, regulated data fields.</p>
+      At <strong>MVP</strong>: regex-based redaction — email addresses, phone numbers, IP addresses, and secrets/tokens (Bearer tokens, key/token/secret assignments, common credential prefixes). Best-effort, not a completeness guarantee.</p>
       <p>The sanitization layer is a product feature, not just a safeguard. Enterprise customers require data residency guarantees.</p>
     </section>
 

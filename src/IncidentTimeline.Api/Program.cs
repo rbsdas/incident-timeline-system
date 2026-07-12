@@ -59,7 +59,7 @@ builder.Services.AddSingleton<IEventRepository, MongoEventRepository>();
 builder.Services.AddSingleton<IIngestionService, IngestionService>();
 
 // Sanitization
-builder.Services.AddSingleton<ISanitizationService, SanitizationServiceStub>();
+builder.Services.AddSingleton<ISanitizationService, SanitizationService>();
 
 // Connectors
 builder.Services.Configure<MongoConnectorSettings>(
