@@ -1,3 +1,4 @@
+using Anthropic;
 using IncidentTimeline.Api;
 using IncidentTimeline.Connectors.Mapping;
 using IncidentTimeline.Connectors.MongoDb;
@@ -11,6 +12,7 @@ using IncidentTimeline.Ingestion.Services;
 using IncidentTimeline.Normalization.Services;
 using IncidentTimeline.Reconstruction.Repositories;
 using IncidentTimeline.Reconstruction.Services;
+using IncidentTimeline.Sanitization.Configuration;
 using IncidentTimeline.Sanitization.Services;
 using Microsoft.Extensions.Options;
 using MongoDB.Driver;
@@ -61,6 +63,19 @@ builder.Services.AddSingleton<IIngestionService, IngestionService>();
 // Sanitization
 builder.Services.AddSingleton<ISanitizationService, SanitizationService>();
 
+// AI (Anthropic)
+builder.Services.Configure<AnthropicSettings>(
+    builder.Configuration.GetSection("Anthropic"));
+// Singleton, constructed once from the ApiKey resolved at startup — editing the
+// Anthropic:ApiKey user-secret at runtime requires an app restart to take effect.
+builder.Services.AddSingleton(sp =>
+{
+    var settings = sp.GetRequiredService<IOptions<AnthropicSettings>>().Value;
+    return new AnthropicClient { ApiKey = settings.ApiKey };
+});
+builder.Services.AddSingleton<IAnthropicMessagesClient, AnthropicMessagesClient>();
+builder.Services.AddSingleton<IIncidentAIService, AnthropicIncidentAIService>();
+
 // Connectors
 builder.Services.Configure<MongoConnectorSettings>(
     builder.Configuration.GetSection("MongoConnector"));
@@ -86,6 +101,14 @@ app.UseExceptionHandler();
 // Ensure MongoDB indexes on startup
 var indexInitializer = app.Services.GetRequiredService<MongoDbIndexInitializer>();
 await indexInitializer.InitializeAsync();
+
+// Non-fatal: a blank key is a legitimate state (e.g. local dev without one), so this only warns —
+// AI failures must never block reconstruction.
+var anthropicSettings = app.Services.GetRequiredService<IOptions<AnthropicSettings>>().Value;
+if (string.IsNullOrWhiteSpace(anthropicSettings.ApiKey))
+{
+    app.Logger.LogWarning("Anthropic:ApiKey is not configured — AI analysis will return AIMode.Unavailable for every reconstruct call.");
+}
 
 if (app.Environment.IsDevelopment())
 {

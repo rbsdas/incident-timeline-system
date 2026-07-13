@@ -13,6 +13,7 @@ public class ReconstructionServiceTests
     private readonly Mock<IEventQueryRepository> _eventRepo = new();
     private readonly Mock<IIncidentRepository> _incidentRepo = new();
     private readonly Mock<ISanitizationService> _sanitization = new();
+    private readonly Mock<IIncidentAIService> _aiService = new();
     private readonly ReconstructionService _sut;
 
     public ReconstructionServiceTests()
@@ -32,7 +33,11 @@ public class ReconstructionServiceTests
                 Events = t.Events
             });
 
-        _sut = new ReconstructionService(_eventRepo.Object, _incidentRepo.Object, _sanitization.Object);
+        _aiService
+            .Setup(a => a.AnalyzeAsync(It.IsAny<SanitizedTimeline>(), default))
+            .ReturnsAsync(new AIResult { Mode = AIMode.Confident, Summary = "test summary" });
+
+        _sut = new ReconstructionService(_eventRepo.Object, _incidentRepo.Object, _sanitization.Object, _aiService.Object);
     }
 
     // ── ReconstructAsync ─────────────────────────────────────────────────────
@@ -294,6 +299,65 @@ public class ReconstructionServiceTests
         var result = await _sut.ReconstructAsync(Request("14:00", "15:00"));
 
         Assert.Equal(result.EventCount, result.Timeline.Count);
+    }
+
+    // ── AI integration ───────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task ReconstructAsync_PopulatesAiFromAIService()
+    {
+        var aiResult = new AIResult { Mode = AIMode.Confident, Summary = "root cause summary" };
+        _aiService
+            .Setup(a => a.AnalyzeAsync(It.IsAny<SanitizedTimeline>(), default))
+            .ReturnsAsync(aiResult);
+        _eventRepo
+            .Setup(r => r.GetByWindowAsync(It.IsAny<DateTime>(), It.IsAny<DateTime>(), It.IsAny<IReadOnlyList<string>?>(), default))
+            .ReturnsAsync([]);
+
+        var result = await _sut.ReconstructAsync(Request("14:00", "15:00"));
+
+        Assert.Same(aiResult, result.Ai);
+        _incidentRepo.Verify(r => r.UpsertAsync(It.Is<Incident>(i => ReferenceEquals(i.Ai, aiResult)), default), Times.Once);
+    }
+
+    [Fact]
+    public async Task ReconstructAsync_AIServiceReturnsUnavailable_StillPersistsIncident()
+    {
+        var unavailable = new AIResult { Mode = AIMode.Unavailable, Reason = "timed out" };
+        _aiService
+            .Setup(a => a.AnalyzeAsync(It.IsAny<SanitizedTimeline>(), default))
+            .ReturnsAsync(unavailable);
+        _eventRepo
+            .Setup(r => r.GetByWindowAsync(It.IsAny<DateTime>(), It.IsAny<DateTime>(), It.IsAny<IReadOnlyList<string>?>(), default))
+            .ReturnsAsync([]);
+
+        var result = await _sut.ReconstructAsync(Request("14:00", "15:00"));
+
+        Assert.NotNull(result);
+        Assert.Equal(AIMode.Unavailable, result.Ai?.Mode);
+        _incidentRepo.Verify(r => r.UpsertAsync(It.IsAny<Incident>(), default), Times.Once);
+    }
+
+    // ── GetIncidentAsync ──────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task GetIncidentAsync_ReturnsStoredAiWithoutReinvokingAIService()
+    {
+        var storedAi = new AIResult { Mode = AIMode.Confident, Summary = "previously computed" };
+        var existing = ExistingIncident("inc-001");
+        existing.Ai = storedAi;
+        _incidentRepo
+            .Setup(r => r.GetByIncidentIdAsync("inc-001", default))
+            .ReturnsAsync(existing);
+        _eventRepo
+            .Setup(r => r.GetByWindowAsync(It.IsAny<DateTime>(), It.IsAny<DateTime>(), It.IsAny<IReadOnlyList<string>?>(), default))
+            .ReturnsAsync([]);
+
+        var result = await _sut.GetIncidentAsync("inc-001");
+
+        Assert.NotNull(result);
+        Assert.Same(storedAi, result.Ai);
+        _aiService.Verify(a => a.AnalyzeAsync(It.IsAny<SanitizedTimeline>(), default), Times.Never);
     }
 
     // ── GetEventsForIncidentAsync ─────────────────────────────────────────────

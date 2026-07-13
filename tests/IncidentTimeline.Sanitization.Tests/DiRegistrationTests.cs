@@ -1,6 +1,9 @@
+using IncidentTimeline.Sanitization.Configuration;
 using IncidentTimeline.Sanitization.Services;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using Moq;
 
 namespace IncidentTimeline.Sanitization.Tests;
 
@@ -29,6 +32,37 @@ public class DiRegistrationTests
         var provider = services.BuildServiceProvider();
         var first = provider.GetRequiredService<ISanitizationService>();
         var second = provider.GetRequiredService<ISanitizationService>();
+
+        Assert.Same(first, second);
+    }
+
+    [Fact]
+    public void IIncidentAIService_ResolvesAsAnthropicIncidentAIService()
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton(Mock.Of<IAnthropicMessagesClient>());
+        services.AddSingleton(Options.Create(new AnthropicSettings()));
+        services.AddSingleton<IIncidentAIService, AnthropicIncidentAIService>();
+
+        var provider = services.BuildServiceProvider();
+        var resolved = provider.GetRequiredService<IIncidentAIService>();
+
+        Assert.IsType<AnthropicIncidentAIService>(resolved);
+    }
+
+    [Fact]
+    public void IIncidentAIService_ResolvedViaSingleton_ReturnsSameInstance()
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton(Mock.Of<IAnthropicMessagesClient>());
+        services.AddSingleton(Options.Create(new AnthropicSettings()));
+        services.AddSingleton<IIncidentAIService, AnthropicIncidentAIService>();
+
+        var provider = services.BuildServiceProvider();
+        var first = provider.GetRequiredService<IIncidentAIService>();
+        var second = provider.GetRequiredService<IIncidentAIService>();
 
         Assert.Same(first, second);
     }

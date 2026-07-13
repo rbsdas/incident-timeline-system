@@ -11,7 +11,8 @@ namespace IncidentTimeline.Reconstruction.Services;
 public class ReconstructionService(
     IEventQueryRepository eventQueryRepository,
     IIncidentRepository incidentRepository,
-    ISanitizationService sanitizationService) : IReconstructionService
+    ISanitizationService sanitizationService,
+    IIncidentAIService aiService) : IReconstructionService
 {
     public async Task<ReconstructResponse?> ReconstructAsync(
         ReconstructRequest request,
@@ -47,8 +48,10 @@ public class ReconstructionService(
 
         // Sanitize before any AI analysis — the type boundary ensures unsanitized data never reaches the LLM.
         var sanitized = sanitizationService.Sanitize(reconstructed);
-        // MVP — AI narrative generation (registered behind IIncidentAIService, not wired at POC):
-        // var aiInsight = await aiService.AnalyzeAsync(sanitized, cancellationToken);
+        // Unconditional confident-mode attempt on every reconstruct — Feature 11's dual-mode
+        // gate will later decide whether to call this at all. Never throws; failures surface
+        // as AIResult.Mode == Unavailable.
+        var aiResult = await aiService.AnalyzeAsync(sanitized, cancellationToken);
 
         var eventCount = events.Count;
         var anomalyCount = events.Count(e => e.Anomaly == true);
@@ -68,7 +71,8 @@ public class ReconstructionService(
             Severity = request.Severity,
             Notes = request.Notes,
             CreatedAt = existing?.CreatedAt ?? now,
-            UpdatedAt = now
+            UpdatedAt = now,
+            Ai = aiResult
         };
 
         await incidentRepository.UpsertAsync(incident, cancellationToken);
@@ -89,6 +93,7 @@ public class ReconstructionService(
             Notes = request.Notes,
             CreatedAt = incident.CreatedAt,
             UpdatedAt = incident.UpdatedAt,
+            Ai = incident.Ai,
             Timeline = events.Select(ToTimelineItem).ToList()
         };
     }
@@ -123,6 +128,7 @@ public class ReconstructionService(
             Notes = incident.Notes,
             CreatedAt = incident.CreatedAt,
             UpdatedAt = incident.UpdatedAt,
+            Ai = incident.Ai,
             Timeline = events.Select(ToTimelineItem).ToList()
         };
     }

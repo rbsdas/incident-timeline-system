@@ -42,10 +42,10 @@ public class Incident
     [BsonElement("updatedAt")]
     public DateTime UpdatedAt { get; set; }
 
-    // null at POC — reserved for MVP AI summary
+    // null = AI layer never invoked; { mode: "unavailable" } = invoked but failed
     [BsonElement("ai")]
     [BsonIgnoreIfNull]
-    public object? Ai { get; set; }
+    public AIResult? Ai { get; set; }
 }
 
 public class IncidentWindow
