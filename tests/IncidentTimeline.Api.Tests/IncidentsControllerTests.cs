@@ -1,5 +1,7 @@
+using System.Text.Json;
 using IncidentTimeline.Api.Controllers;
 using IncidentTimeline.Connectors.Exceptions;
+using IncidentTimeline.Core.Models;
 using IncidentTimeline.Ingestion.Exceptions;
 using IncidentTimeline.Reconstruction.Dtos;
 using IncidentTimeline.Reconstruction.Services;
@@ -153,6 +155,54 @@ public class IncidentsControllerTests
         var body = Assert.IsType<ReconstructResponse>(ok.Value);
         Assert.Equal("2026-03-15T13:00:00Z", body.Window.Start);
         Assert.Equal("2026-03-15T16:00:00Z", body.Window.End);
+    }
+
+    [Fact]
+    public async Task GetIncident_AiField_SerializesToCorrectlyShapedJson()
+    {
+        // Regression coverage for the camelCase-mode bug this project already hit once:
+        // AIResult's own serialization is unit-tested in isolation in
+        // IncidentTimeline.Sanitization.Tests, but nothing proved it still serializes
+        // correctly once embedded in the real ReconstructResponse wire payload. Mirrors
+        // ASP.NET Core's AddControllers() default JSON options (Program.cs sets no custom
+        // JsonOptions, so the framework default — camelCase property naming — applies).
+        var response = SampleResponse("inc-001");
+        response.Ai = new AIResult
+        {
+            Mode = AIMode.Confident,
+            Summary = "A deployment triggered cascading errors.",
+            RootCauseHypotheses =
+            [
+                new RootCauseHypothesis
+                {
+                    Rank = 1,
+                    Confidence = "high",
+                    Description = "Connection pool misconfiguration.",
+                    TriggerEvent = new TriggerEventRef
+                    {
+                        EventId = "evt-001",
+                        Timestamp = Utc(14, 3, 0),
+                        Service = "payment-api",
+                        Type = "deploy_start"
+                    }
+                }
+            ]
+        };
+
+        _service
+            .Setup(s => s.GetIncidentAsync("inc-001", default))
+            .ReturnsAsync(response);
+
+        var result = await _sut.GetIncident("inc-001", default);
+
+        var ok = Assert.IsType<OkObjectResult>(result);
+        var body = Assert.IsType<ReconstructResponse>(ok.Value);
+        var options = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+        var json = JsonSerializer.Serialize(body, options);
+
+        Assert.Contains("\"ai\":{\"mode\":\"confident\"", json);
+        Assert.Contains("\"rootCauseHypotheses\"", json);
+        Assert.Contains("\"triggerEvent\":{\"eventId\":\"evt-001\"", json);
     }
 
     // ── GET /incidents/{incidentId}/events ────────────────────────────────────

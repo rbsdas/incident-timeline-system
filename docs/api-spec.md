@@ -170,7 +170,24 @@ Reconstruction and persistence are one atomic operation.
       "anomaly": true
     }
   ],
-  "ai": null
+  "ai": {
+    "mode": "confident",
+    "summary": "A deployment of payment-api at 14:03 triggered a queue depth spike, causing processing delays by 14:07.",
+    "rootCauseHypotheses": [
+      {
+        "rank": 1,
+        "confidence": "high",
+        "description": "Deployment v2.4.1 introduced a connection pool misconfiguration stalling queue consumer threads.",
+        "triggerEvent": {
+          "eventId": "evt-001",
+          "timestamp": "2024-03-15T14:03:00Z",
+          "service": "payment-api",
+          "type": "deploy_start"
+        }
+      }
+    ],
+    "truncatedEventCount": null
+  }
 }
 ```
 
@@ -189,7 +206,7 @@ Reconstruction and persistence are one atomic operation.
 | `createdAt` | string (UTC) | Timestamp of first reconstruction |
 | `updatedAt` | string (UTC) | Timestamp of most recent reconstruction |
 | `timeline` | array | Chronologically ordered event summaries assembled at request time from the events collection — never stored on the incident document. See timeline entry fields below. |
-| `ai` | object\|null | Always `null` at POC. Populated at MVP+ — see AI fields below. |
+| `ai` | object\|null | `null` when the AI layer was never invoked for this incident (records predating Feature 10, or the dual-mode gate skipping the call — see Feature 11 in `dev_notes.md`). Otherwise an object with `mode: confident\|humble\|unavailable` — see AI fields below. As of Feature 10, every newly-reconstructed incident gets a real (non-null) `ai` value: `confident` on a successful analysis, `unavailable` if the AI call itself failed. `humble` mode is not yet produced (Feature 11's dual-mode gate). |
 
 #### Timeline entry fields
 
@@ -205,6 +222,7 @@ Reconstruction and persistence are one atomic operation.
 #### AI fields — MVP+ only
 
 ```json
+// Confident mode
 "ai": {
   "mode": "confident",
   "summary": "A deployment of payment-api at 14:03 triggered a queue depth spike, causing processing delays by 14:07.",
@@ -214,14 +232,48 @@ Reconstruction and persistence are one atomic operation.
       "confidence": "high",
       "description": "Deployment v2.4.1 introduced a connection pool misconfiguration stalling queue consumer threads.",
       "triggerEvent": {
+        "eventId": "evt-001",
         "timestamp": "2024-03-15T14:03:00Z",
         "service": "payment-api",
         "type": "deploy_start"
       }
     }
-  ]
+  ],
+  "truncatedEventCount": null
 }
 ```
+
+```json
+// Humble mode — signal too thin for a confident hypothesis (not yet producible — Feature 11)
+"ai": {
+  "mode": "humble",
+  "reason": "Signal quality below the confident-mode threshold: only 1 source, 8 events (minimum 15).",
+  "missingSignal": "No deployment event in window; fewer than the required 2 sources.",
+  "mostAnomalousEvent": {
+    "eventId": "evt-004",
+    "timestamp": "2024-03-15T14:03:22Z",
+    "service": "payment-api",
+    "type": "error"
+  }
+}
+```
+
+```json
+// Unavailable mode — invoked but failed (e.g. AI provider timeout, auth error, rate limit)
+"ai": {
+  "mode": "unavailable",
+  "reason": "AI provider rate limit exceeded."
+}
+```
+
+`reason` is always a short, curated message mapped from the failure category (timeout,
+authentication, rate limit, malformed response, etc.) — never the raw SDK exception text,
+response body, or request ID. Full exception detail is logged server-side only.
+
+`eventId` on `triggerEvent`/`mostAnomalousEvent` lets a caller deep-link to the specific event via
+`GET /incidents/{id}/events` instead of re-matching by timestamp+service+type. `truncatedEventCount`
+(confident mode only) is set when the timeline exceeded the configured `maxEventsForAnalysis` cap and
+was truncated before being sent to the model — `null`/omitted when no truncation occurred.
 
 #### Error responses
 
@@ -391,9 +443,9 @@ Same response shape as `POST /incidents/reconstruct`. The caller cannot distingu
 - All timestamps in responses are UTC ISO 8601.
 - Events within 500ms of each other should be treated as potentially concurrent — ordering within that threshold is not guaranteed to be meaningful.
 - The `anomaly` field on ingested events is optional and for seed/test use only. The ingestion DTO must never require it.
-- The `ai` field is always present in the reconstruct response at POC — always `null`. This keeps the response shape stable when the AI layer is added at MVP.
-- Data reaching the AI layer (MVP+) is sanitized by `ISanitizationService` before the LLM call. Sanitization is **best-effort regex-based PII detection, not a completeness guarantee** — it covers email addresses, phone numbers, IP addresses, and secrets/tokens (`Bearer` tokens, `key=`/`token=`/`secret=`-style assignments, common credential prefixes). It does not catch every possible PII shape (e.g. SSNs, credit card numbers, internal hostnames, or generic user identifiers are not currently detected).
-- `ISanitizationService.Sanitize` already runs on every `POST /incidents/reconstruct` and `/reconstruct/pull` call, but its output has no live consumer until the AI layer (feature 10) is wired up — the LLM call site is still commented out. This endpoint's own `timeline`/`message` fields are built from the raw, unsanitized events regardless; sanitization does not affect this endpoint's response today.
+- The `ai` field is always present in the reconstruct response. Before Feature 10 it was always `null`; as of Feature 10, every newly-reconstructed incident gets a real `confident`- or `unavailable`-mode value (see the `ai` field description above). This keeps the response shape stable across that transition — no client code needs to change to start receiving real `ai` data.
+- Data reaching the AI layer is sanitized by `ISanitizationService` before the LLM call. Sanitization is **best-effort regex-based PII detection, not a completeness guarantee** — it covers email addresses, phone numbers, IP addresses, and secrets/tokens (`Bearer` tokens, `key=`/`token=`/`secret=`-style assignments, common credential prefixes). It does not catch every possible PII shape (e.g. SSNs, credit card numbers, internal hostnames, or generic user identifiers are not currently detected).
+- `ISanitizationService.Sanitize` runs on every `POST /incidents/reconstruct` and `/reconstruct/pull` call, immediately before `IIncidentAIService.AnalyzeAsync` (Feature 10) — the LLM never sees unsanitized event data. This endpoint's own `timeline`/`message` fields are still built from the raw, unsanitized events regardless; sanitization only affects what reaches the AI layer, not this endpoint's `timeline` response. Feature 10 wires the AI call in unconditionally on every reconstruct — there is no gate yet deciding whether to call it at all (see `dev_notes.md` item **X**); Feature 11's dual-mode gate will add that.
 - The `timeline` array in all responses is assembled at request time by querying the events collection. It is never stored on the incident document. The incident document stores metadata and cached counts only.
 - Events never carry an `incidentId` field. The relationship between an event and an incident is the reconstruction window query — established at read time, not at ingestion time.
 - `GET /incidents/{id}` and `POST /incidents/reconstruct` return the same response shape. This is intentional — clients can re-display a stored incident without calling reconstruct again.

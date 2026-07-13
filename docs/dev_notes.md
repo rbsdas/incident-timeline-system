@@ -13,7 +13,19 @@
 - [x] **C** — Sanitization is a domain service, not HTTP middleware. Interface is `ISanitizationService`. Takes `ReconstructedTimeline`, returns `SanitizedTimeline`. Called explicitly in the reconstruction pipeline before `IIncidentAIService.AnalyzeAsync`. POC stub is passive — logs what it would strip, registered via DI from day one.
 - [x] **J** — Deduplication ownership: ingestion owns exact-match dedup at write time via a unique compound index on `{ timestamp, source, service, message }`. Normalization owns no dedup logic. Near-duplicates that differ in content are valid distinct events.
 
-### 🟡 Resolve before MVP
+### 🟡 Resolve before MVP goes live
+- [ ] **AA (HIGH PRIORITY)** — Feature 10's confident-mode path (`AnthropicIncidentAIService`)
+  has never been executed against the real Anthropic API — no API key was available during
+  implementation or this follow-up fix session. All coverage is against mocked
+  `IAnthropicMessagesClient` responses. Verify against a real key before relying on confident-mode
+  output in any real environment: confirm the model actually cites `eventId`s matching what's
+  shown in the prompt (a new cross-validation added in this session rejects responses that don't
+  — see `AnthropicIncidentAIService.AnalyzeAsync`), and that the JSON schema validates end-to-end
+  against real model output.
+- [ ] **AB** — Concurrent/overlapping `ReconstructAsync` calls share a single DI-singleton
+  `AnthropicClient` instance; thread-safety is assumed (SDK presumed safe for concurrent use,
+  similar to `HttpClient`) but not tested. Verify or add a concurrency test before this sees
+  meaningful concurrent load.
 - [ ] **E** — Add `GET /incidents` list endpoint to spec (day-one usability).
 - [x] **F** — Define LLM failure response: `ai: { "mode": "unavailable" }` not `ai: null`. → resolved: `ai.mode` is a 3-state enum (`confident`/`humble`/`unavailable`); see `design_document.md` §8.
 - [x] **G** — Add `eventId` to `triggerEvent` in the MVP `ai` response schema. → resolved, see `design_document.md` §8.
@@ -116,6 +128,16 @@
      than relying on documented MongoDB version history alone — confirm dedup actually behaves as
      expected on `mongo:7.0` before closing this item, since the "should be fine on 7.0" reasoning
      above hasn't been tested against this project's actual container.
+- [ ] **X** — Feature 10 (`IIncidentAIService`/`AnthropicIncidentAIService`) wires
+  `AnalyzeAsync` unconditionally into every `POST /incidents/reconstruct` call — there is no
+  gate yet deciding whether to call the LLM at all. Every reconstruct call today makes a real,
+  billable Anthropic API request (confident-mode attempt), even for thin-signal incidents that
+  should arguably skip the call entirely and go straight to humble mode. This is a deliberate,
+  temporary state: Feature 11 (dual-mode gate) is what adds the confident/humble threshold check
+  *before* the LLM call and will short-circuit this. Resolve by having Feature 11 wrap the
+  `ReconstructionService` call site with the gate from `design_document.md` §9 ("Dual-mode
+  runtime behaviour"), calling `AnalyzeAsync` only when the confident-mode thresholds are met and
+  constructing a `humble`-mode `AIResult` directly in .NET otherwise.
 
 ### 🟢 Resolve before Scaling Phase 1
 - [ ] **K** — Define empty window response (200 + empty timeline, incident record still created).
@@ -381,6 +403,7 @@ narrowing scope without a record of what was considered.
 | Reconstruct incidentId-not-found → 404 | Both `POST /incidents/reconstruct` and `/reconstruct/pull` return 404 when a supplied `incidentId` doesn't match an existing incident; never silently mint a record under the caller-supplied ID | Restored 2026-07-08 — an earlier pass in the same PR had removed the 404 (docs edited to match "always upserts" behavior instead of fixing it) without a recorded rationale. A second review flagged that as a real correctness gap, not just a doc nit — a caller-chosen ID string shouldn't be able to create a phantom incident record. `ReconstructionService.ReconstructAsync` now checks existence via `IIncidentRepository.GetByIncidentIdAsync` up front and returns `null` (mapped to 404 in `IncidentsController`) before doing any window/event work, consistent with how `GetIncidentAsync` already signals "not found." |
 | Incident context retrieval (MVP) | `IIncidentContextRetriever` — static curated corpus, no vector DB | Architecture seam for RAG without Qdrant/embedding infra at MVP; swaps to vector search at Scaling Phase 1 with no call-site changes |
 | LLM call location | .NET (not Python microservice) | YAGNI — extract to Python at Scaling Phase 2 |
+| Anthropic API key config | Never in `appsettings.json` — `dotnet user-secrets` (Development) / `Anthropic__ApiKey` env var (other environments) | Deliberate deviation from this repo's usual plaintext-`appsettings.json` config norm (fine for the local Mongo connection string; not fine for a real, billable external secret). See `CLAUDE.md`'s Locked Decisions table. |
 | Timeline storage | Never embedded in incident document | Assembled at query time from events collection — avoids 16MB limit |
 | Event-to-incident relationship | Re-query by window at read time | Events immutable, window mutable, no stale tags |
 | Deduplication ownership | Ingestion only — unique compound index | Normalization owns no dedup logic |

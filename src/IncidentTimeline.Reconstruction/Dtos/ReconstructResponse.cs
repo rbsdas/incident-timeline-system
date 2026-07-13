@@ -1,3 +1,5 @@
+using IncidentTimeline.Core.Models;
+
 namespace IncidentTimeline.Reconstruction.Dtos;
 
 public class ReconstructResponse
@@ -12,6 +14,6 @@ public class ReconstructResponse
     public string? Notes { get; set; }
     public DateTime CreatedAt { get; set; }
     public DateTime UpdatedAt { get; set; }
-    public object? Ai => null;
+    public AIResult? Ai { get; set; }
     public List<EventTimelineItem> Timeline { get; set; } = [];
 }

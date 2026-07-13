@@ -1,6 +1,94 @@
 # Implementation Handoff — Feature 10: LLM Integration (`IIncidentAIService`, `AIResult`)
 
-**Status: planning complete, approved, not yet started. No code has been written.**
+**Status: IMPLEMENTED. All code written, full solution builds with 0 errors/0
+warnings, all 156 tests pass (45 Sanitization + 19 Ingestion + 17 Connectors +
+9 Normalization + 33 Reconstruction + 33 Api.Tests), and both the
+confident-mode parse path (unit test) and unavailable-mode degradation path
+(live smoke test against the real Anthropic API) are verified. Working on
+branch `feat/llm-integration-ai-service`, not yet committed/pushed/PR'd.**
+
+## Implementation summary (read this first)
+
+Everything in the "Implementation Checklist" below is done except the two
+manual-smoke-test items, which were partially completed (see "What wasn't
+verified" below) and documentation is fully updated. What follows in this
+file (sections 1–11 + the original checklist) is the **pre-implementation
+plan**, kept as historical record — it matched reality closely enough that
+no design decisions changed during implementation. Deviations and new
+findings from actually writing the code are called out here:
+
+**What matched the plan exactly:**
+- All new/modified files listed in §5 were created/changed as designed.
+- The Anthropic C# SDK usage (`AnthropicClient`, `MessageCreateParams`,
+  `OutputConfig`, `JsonOutputFormat`, `client.Messages.Create`, `Model` as a
+  raw string) compiled correctly on the **first try** — the skill-cached SDK
+  documentation used during planning was accurate for the installed package
+  version (`Anthropic` 12.35.1).
+- The `IAnthropicMessagesClient` testability seam, the `Sanitization → Core`
+  `ProjectReference`, the `ReconstructionService`/`ReconstructResponse`
+  wiring, and the `AnthropicIncidentAIServiceTests` mock-based test approach
+  all worked exactly as designed.
+- `ReconstructionServiceTests.cs` was confirmed to be the only direct
+  `ReconstructionService` construction site — no other test file broke.
+
+**One real bug found and fixed during implementation (not anticipated in
+planning):** `[JsonConverter(typeof(JsonStringEnumConverter<AIMode>))]` on
+the `AIMode` enum, as originally planned, serializes enum values in their
+**declared C# casing** (`"Confident"`), not lowercase/camelCase
+(`"confident"`) — it does **not** inherit the ambient `JsonSerializerOptions.PropertyNamingPolicy`
+that ASP.NET Core's `AddControllers()` applies to property names. This
+was caught by the `AIResult_JsonSerialization_ModeSerializesAsLowercaseString`
+unit test (§9 of the original plan), which failed on the first test run.
+Fixed by introducing a converter subclass:
+```csharp
+internal sealed class AIModeJsonConverter : JsonStringEnumConverter<AIMode>
+{
+    public AIModeJsonConverter() : base(JsonNamingPolicy.CamelCase) { }
+}
+
+[JsonConverter(typeof(AIModeJsonConverter))]
+public enum AIMode { Confident, Humble, Unavailable }
+```
+`[JsonConverter]` attributes require a parameterless constructor on the
+converter type, so the naming policy can't be passed inline — it has to be
+baked into a subclass. **This is now documented in `CLAUDE.md`** (Key
+Interfaces → `IIncidentAIService`) so it isn't rediscovered the hard way
+again. Confirmed via live smoke test that the real API response now
+serializes `"mode": "unavailable"` correctly (see below).
+
+**What wasn't verified — confident-mode live round trip:** No real Anthropic
+API key was available in this environment (no `ANTHROPIC_API_KEY`, no `ant`
+CLI installed). The **unavailable-mode degradation path was verified live**
+— `POST /incidents/reconstruct` against the seed dataset with no API key
+configured returned a real `401` from Anthropic's API
+(`"x-api-key header is required"`), which `AnthropicIncidentAIService`
+correctly caught and surfaced as `ai: { "mode": "unavailable", "reason": "AI
+provider request failed: AnthropicUnauthorizedException: ..." }` — the
+reconstruction itself succeeded (32 events, 12 anomalies, full timeline),
+proving the "never breaks reconstruction" contract holds against a real API
+failure, not just a mocked one. The **confident-mode path's parsing/mapping
+logic is verified by a passing unit test** with a realistic structured JSON
+response (`AnalyzeAsync_SuccessfulStructuredResponse_ReturnsConfidentModeAIResult`),
+but a live round trip through the real model was not performed. **Before
+merging, run one live reconstruct with a real `Anthropic:ApiKey` set via
+`dotnet user-secrets` to confirm the actual model output parses correctly
+against the structured-output schema** — the schema/prompt were written
+carefully but never exercised against the live model.
+
+**Documentation:** all three docs (`dev_notes.md`, `design_document.md`,
+`api-spec.md`) plus `mvp-sequencing.md` were updated per §10 of the original
+plan — `eventId` drift fixed, humble-mode example added, `truncatedEventCount`
+documented, Feature 10 marked done, and a new `dev_notes.md` item **X**
+tracks the "unconditional AI call, no gate yet" temporary state until
+Feature 11 lands. `CLAUDE.md` was also updated with the `AIModeJsonConverter`
+finding above.
+
+**Remaining before this can be considered fully done:**
+1. Live confident-mode smoke test with a real API key (see above).
+2. Commit, push, open PR — not yet done as of this summary.
+3. Feature 11 (dual-mode gate) and Feature 10b (`IIncidentContextRetriever`)
+   remain separate, not-yet-started features — see `dev_notes.md` item **X**
+   and `mvp-sequencing.md`.
 
 ---
 
@@ -376,36 +464,38 @@ implementation without a clear new reason:
 
 ## Implementation Checklist
 
-Exact steps to follow, in order, when implementation begins:
-
-- [ ] Branch off `main` (never edit on `main` directly, per this repo's workflow)
-- [ ] Add `ProjectReference` from `Sanitization.csproj` → `Core.csproj`
-- [ ] Add the Anthropic NuGet package to `IncidentTimeline.Sanitization.csproj`
-- [ ] Create `src/IncidentTimeline.Core/Models/AIResult.cs` (`AIMode`, `AIResult`, `RootCauseHypothesis`, `TriggerEventRef`)
-- [ ] Update `IIncidentAIService.cs` return type to `Task<AIResult>`
-- [ ] Create `IAnthropicMessagesClient.cs` (seam interface)
-- [ ] Create `AnthropicMessagesClient.cs` (real SDK adapter) — verify exact SDK type/method names against the installed package, fix via compiler errors
-- [ ] Create `AnthropicIncidentAIService.cs` (prompt building, event cap, structured-output parsing, exception → unavailable mapping)
-- [ ] Create `AnthropicSettings.cs`
-- [ ] Add `"Anthropic"` section to `appsettings.json` (no `ApiKey`)
-- [ ] Add `<UserSecretsId>` to `IncidentTimeline.Api.csproj`; run `dotnet user-secrets init` + `dotnet user-secrets set "Anthropic:ApiKey" "..."`
-- [ ] Register `AnthropicSettings`, `AnthropicClient`, `IAnthropicMessagesClient`, `IIncidentAIService` in `Program.cs`
-- [ ] Update `Incident.cs` (`Ai` type: `object?` → `AIResult?`)
-- [ ] Update `ReconstructionService.cs` (constructor + call site + `GetIncidentAsync` read-path behavior)
-- [ ] Update `ReconstructResponse.cs` (`Ai` property: computed `null` → real settable `AIResult?`)
-- [ ] Add Moq + `ProjectReference` to `Core` in `IncidentTimeline.Sanitization.Tests.csproj`
-- [ ] Extend `DiRegistrationTests.cs` with `IIncidentAIService` cases
-- [ ] Create `AnthropicIncidentAIServiceTests.cs` (5 cases — see §5)
-- [ ] Update `ReconstructionServiceTests.cs` constructor call sites + add 3 new cases (see §5)
-- [ ] Confirm `IncidentTimeline.Api.Tests` needs no changes (verify `IncidentsControllerTests.cs` mocks the interface, not the concrete class)
-- [ ] Update `docs/dev_notes.md` (Feature 10 done, eventId drift fix, secrets note, unconditional-call tracking item)
-- [ ] Update `docs/design_document.md` (§8 eventId fix + truncatedEventCount example + humble-mode example; §4 footnote)
-- [ ] Update `docs/api-spec.md` (eventId fix, humble-mode example, `ai` field description update)
-- [ ] `dotnet build` — confirm no cyclic reference errors
-- [ ] `dotnet test` — all new + existing tests pass
-- [ ] Manual smoke test: real API key, POST `/incidents/reconstruct` against the seed dataset, confirm `ai` is a real confident-mode object
-- [ ] Manual smoke test: simulate a failure path (bad key/model), confirm graceful `unavailable`-mode degradation, reconstruction still succeeds
-- [ ] Confirm `GET /incidents/{id}` returns persisted `ai` without re-invoking the LLM
+- [x] Branch off `main` (never edit on `main` directly, per this repo's workflow) — `feat/llm-integration-ai-service`
+- [x] Add `ProjectReference` from `Sanitization.csproj` → `Core.csproj`
+- [x] Add the Anthropic NuGet package to `IncidentTimeline.Sanitization.csproj` — `Anthropic` 12.35.1
+- [x] Create `src/IncidentTimeline.Core/Models/AIResult.cs` (`AIMode`, `AIResult`, `RootCauseHypothesis`, `TriggerEventRef`, `AIModeJsonConverter`)
+- [x] Update `IIncidentAIService.cs` return type to `Task<AIResult>`
+- [x] Create `IAnthropicMessagesClient.cs` (seam interface)
+- [x] Create `AnthropicMessagesClient.cs` (real SDK adapter) — compiled correctly on first try
+- [x] Create `AnthropicIncidentAIService.cs` (prompt building, event cap, structured-output parsing, exception → unavailable mapping)
+- [x] Create `AnthropicSettings.cs`
+- [x] Add `"Anthropic"` section to `appsettings.json` (no `ApiKey`)
+- [x] Add `<UserSecretsId>` to `IncidentTimeline.Api.csproj` — dev secret not yet set locally (no key available in the implementing environment)
+- [x] Register `AnthropicSettings`, `AnthropicClient`, `IAnthropicMessagesClient`, `IIncidentAIService` in `Program.cs`
+- [x] Update `Incident.cs` (`Ai` type: `object?` → `AIResult?`)
+- [x] Update `ReconstructionService.cs` (constructor + call site + `GetIncidentAsync` read-path behavior)
+- [x] Update `ReconstructResponse.cs` (`Ai` property: computed `null` → real settable `AIResult?`)
+- [x] Add Moq + `ProjectReference` to `Core` in `IncidentTimeline.Sanitization.Tests.csproj`
+- [x] Extend `DiRegistrationTests.cs` with `IIncidentAIService` cases
+- [x] Create `AnthropicIncidentAIServiceTests.cs` (5 cases, all passing)
+- [x] Update `ReconstructionServiceTests.cs` constructor call sites + add 3 new cases (all passing)
+- [x] Confirm `IncidentTimeline.Api.Tests` needs no changes — verified via grep, `IncidentsControllerTests.cs` only mocks the interface
+- [x] Update `docs/dev_notes.md` (Feature 10 done, secrets note, new item **X** unconditional-call tracking item)
+- [x] Update `docs/design_document.md` (§8 truncatedEventCount + humble-mode example; §4 footnote — eventId was already correct here)
+- [x] Update `docs/api-spec.md` (eventId fix, humble-mode + unavailable examples, `ai` field description update)
+- [x] Update `docs/mvp-sequencing.md` (Feature 10 moved to Completed, estimates recalculated)
+- [x] Update `CLAUDE.md` (documented the `AIModeJsonConverter` finding)
+- [x] `dotnet build` — 0 errors, 0 warnings, no cyclic reference errors
+- [x] `dotnet test` — all 156 tests pass across all 6 test projects
+- [ ] **Manual smoke test: real API key, POST `/incidents/reconstruct` against the seed dataset, confirm `ai` is a real confident-mode object — NOT DONE, no API key available in this environment**
+- [x] Manual smoke test: simulate a failure path (no API key configured) — real live 401 from Anthropic's API correctly degraded to `ai: { "mode": "unavailable", "reason": "..." }`, reconstruction still succeeded
+- [x] Confirmed `GET /incidents/{id}` returns persisted `ai` without re-invoking the LLM — via `GetIncidentAsync_ReturnsStoredAiWithoutReinvokingAIService` unit test (`Times.Never()` verification)
+- [ ] Commit changes
+- [ ] Push branch
 - [ ] Open PR (per this repo's workflow — never merge directly to `main`)
 
 ---
@@ -414,21 +504,23 @@ Exact steps to follow, in order, when implementation begins:
 
 Paste this into a new Claude Code session in this repo to continue:
 
-> Read `SESSION_SUMMARY.md` at the repo root — it's a finalized, approved
-> implementation handoff for Feature 10 ("LLM integration —
-> `IIncidentAIService`, defines the `AIResult`/`ai` DTO") from
-> `docs/mvp-sequencing.md`. All architecture decisions, exact type shapes,
-> the file-by-file implementation approach, the test plan, and the
-> Implementation Checklist are documented there. `CLAUDE.md` already
-> contains four permanent conventions this feature established (secrets
-> management, the `AIResult`/`AIMode` architecture, the read/write AI
-> invocation contract, and the external-SDK testability-seam testing
-> convention) — read those too so you don't re-derive or contradict them.
+> Read `SESSION_SUMMARY.md` at the repo root. Feature 10 ("LLM integration —
+> `IIncidentAIService`, defines the `AIResult`/`ai` DTO") is **implemented**
+> on branch `feat/llm-integration-ai-service` — full solution builds clean,
+> all 156 tests pass, and the unavailable-mode degradation path is verified
+> against the real Anthropic API. What's NOT done yet: (1) a live
+> confident-mode smoke test with a real Anthropic API key (no key was
+> available in the implementing environment — set one via
+> `dotnet user-secrets set "Anthropic:ApiKey" "..." --project src/IncidentTimeline.Api`
+> and re-run `POST /incidents/reconstruct` against the seed dataset to
+> confirm the model's structured output actually parses against the
+> `ConfidentModeSchema` in `AnthropicIncidentAIService.cs`), and (2) the
+> branch hasn't been committed, pushed, or opened as a PR yet.
 >
-> Re-verify the plan's claims against the current state of the source files
-> first (they may have changed since this summary was written), then
-> implement Feature 10 exactly as designed, following the Implementation
-> Checklist in order — all new files, all modified files, all tests, and all
-> three documentation updates (`docs/dev_notes.md`, `docs/design_document.md`,
-> `docs/api-spec.md`). Flag anything that's changed or doesn't match before
-> proceeding. Branch first per this repo's workflow (never edit on `main`).
+> Read the "Implementation summary" section at the top of this file for what
+> was built, one real bug found and fixed (`AIMode` JSON camelCase
+> serialization — now documented in `CLAUDE.md`), and what to check before
+> merging. `CLAUDE.md` has the permanent conventions this feature
+> established. If asked to finish this feature, run the live confident-mode
+> smoke test first, then commit/push/open the PR per this repo's workflow
+> (never edit or push directly to `main`).

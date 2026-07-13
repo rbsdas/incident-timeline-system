@@ -114,7 +114,7 @@ Operates on typed objects: `ReconstructedTimeline` in, `SanitizedTimeline` out.
 The type distinction makes it impossible to accidentally pass an unsanitized
 timeline to the LLM — the compiler enforces the sanitization step.
 
-Call sequence at MVP:
+Call sequence at MVP (once Feature 10b lands):
 ```
 ReconstructedTimeline timeline  = _reconstructionService.Reconstruct(window);
 SanitizedTimeline sanitized     = _sanitizationService.Sanitize(timeline);
@@ -122,6 +122,15 @@ IEnumerable<ReferenceIncident> context =
     await _contextRetriever.GetRelevantContextAsync(sanitized, ct);
 AIResult ai                     = await _aiService.AnalyzeAsync(sanitized, context, ct);
 ```
+
+**As shipped in Feature 10** (this interface's first real implementation):
+`AnalyzeAsync(SanitizedTimeline timeline, CancellationToken ct)` — no
+`context` parameter yet, since `IIncidentContextRetriever` (Feature 10b) is
+a separate, not-yet-built feature. The `context` parameter above is the
+target MVP shape once 10b lands; it is not a signature Feature 10 needs to
+guess at or stub out early. Feature 10 also only ever returns `confident` or
+`unavailable` mode — the dual-mode gate that would produce `humble` mode is
+Feature 11.
 
 At POC: passive stub — logs what it would strip, no real scrubbing. Registered
 via DI so the interface and call site are real from day one. At MVP: replaced
@@ -508,7 +517,23 @@ caller can tell "not analyzed yet" from "analysis attempted and failed."
         "type": "deploy_start"
       }
     }
-  ]
+  ],
+  "truncatedEventCount": null
+}
+```
+
+```json
+// Humble mode — signal too thin for a confident hypothesis (not yet producible — Feature 11)
+"ai": {
+  "mode": "humble",
+  "reason": "Signal quality below the confident-mode threshold: only 1 source, 8 events (minimum 15).",
+  "missingSignal": "No deployment event in window; fewer than the required 2 sources.",
+  "mostAnomalousEvent": {
+    "eventId": "evt-004",
+    "timestamp": "2024-03-15T14:03:22Z",
+    "service": "payment-api",
+    "type": "error"
+  }
 }
 ```
 
@@ -516,13 +541,24 @@ caller can tell "not analyzed yet" from "analysis attempted and failed."
 // Unavailable mode — invoked but failed
 "ai": {
   "mode": "unavailable",
-  "reason": "LLM request timed out after 3 retries"
+  "reason": "Request to the AI provider timed out."
 }
 ```
+
+`reason` is always a short, curated message — never the raw SDK exception text or response
+body. See `api-spec.md`'s "AI fields" section for the full set of curated messages.
 
 `eventId` on `triggerEvent` lets a caller deep-link straight to the specific
 event via `GET /incidents/{id}/events` instead of re-matching by
 timestamp+service+type.
+
+`truncatedEventCount` (confident mode only) is set when the timeline exceeded
+`maxEventsForAnalysis` and was capped before being sent to the model (see §9)
+— `null`/omitted when no truncation occurred. `humble` mode has no
+`summary`/`rootCauseHypotheses`; it instead carries `missingSignal` (what
+condition of the confident-mode gate failed) and `mostAnomalousEvent` (a
+`TriggerEvent`-shaped pointer to the single most anomalous event in the
+window, so the caller has somewhere to start even without a hypothesis).
 
 ---
 

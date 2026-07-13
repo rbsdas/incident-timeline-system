@@ -7,8 +7,11 @@ the result via REST API as a clear incident story. Core metric: Time to Root
 Cause (TTRC).
 
 ## Current Stage
-POC — proving the ingestion → normalization → reconstruction → REST API
-pipeline end-to-end. No AI, no frontend, no auth in this stage.
+POC pipeline (ingestion → normalization → reconstruction → REST API) is
+complete; MVP work has started landing incrementally on top of it —
+`ISanitizationService` has full PII scrubbing and `IIncidentAIService` has a
+real Anthropic-backed implementation (see Key Interfaces below). Still no
+frontend, no auth.
 
 ## Architecture
 Data Sources → .NET Backend (Ingestion → Normalization → Chronological
@@ -26,7 +29,7 @@ it must never be part of the reconstruction itself.
 |----------|--------|
 | Backend | ASP.NET Core (C# / .NET 10) — REST API + normalization pipeline |
 | DB | MongoDB Community via Docker — document model fits event storage |
-| AI Provider (MVP+) | Anthropic SDK behind `IIncidentAIService` interface |
+| AI Provider (MVP+) | Anthropic SDK behind `IIncidentAIService` interface — Claude Sonnet 5 |
 | Deployment | Docker / docker-compose — self-hosted, no vendor lock-in |
 | Auth (MVP) | API key via `X-Api-Key` header — no JWT until multi-user needed |
 | Frontend | React at Scaling Phase 1 — not Blazor |
@@ -131,21 +134,46 @@ current window, even after a window update.
 ---
 
 ## Key Interfaces
-- `IIncidentAIService` — abstraction over LLM provider (MVP+). Swappable
-  without architectural change (one class swap: Anthropic → OpenAI). Returns
-  `AIResult` (defined in `IncidentTimeline.Core.Models`, not `Sanitization`
-  — `Incident.Ai` lives in `Core` and `Core` must stay dependency-free, so
-  `Sanitization` has a `ProjectReference` to `Core`, never the reverse).
-  `AIResult` is a three-mode type (`confident` / `humble` / `unavailable`).
-  Unlike other domain fields in this codebase (`source`, `type` are plain
-  validated strings, not enums), `AIMode` **is** a real C# enum — deliberate
-  exception, since code (the dual-mode gate) constructs it directly. This
-  requires **both** `[BsonRepresentation(BsonType.String)]` on the property
-  and `[JsonConverter(typeof(JsonStringEnumConverter<AIMode>))]` on the enum
-  declaration, or it silently serializes as an int on one side or the other.
+- `IIncidentAIService` — abstraction over LLM provider (MVP+). Implemented at
+  MVP by `AnthropicIncidentAIService` (Anthropic SDK, model `claude-sonnet-5`
+  per the locked decision, structured outputs via `output_config.format`).
+  Swappable without architectural change (one class swap: Anthropic →
+  OpenAI). Returns `AIResult` (defined in `IncidentTimeline.Core.Models`, not
+  `Sanitization` — `Incident.Ai` lives in `Core` and `Core` must stay
+  dependency-free, so `Sanitization` has a `ProjectReference` to `Core`,
+  never the reverse). `AIResult` is a three-mode type (`confident` /
+  `humble` / `unavailable`) — the implementation only ever produces
+  `confident` or `unavailable`; `humble` mode requires the dual-mode gate
+  (a separate, not-yet-built feature) that decides whether to call
+  `AnalyzeAsync` at all. Unlike other domain fields in this codebase
+  (`source`, `type` are plain validated strings, not enums), `AIMode` **is**
+  a real C# enum — deliberate exception, since code (the dual-mode gate)
+  constructs it directly. This requires **both**
+  `[BsonRepresentation(BsonType.String)]` on the property and a
+  `JsonStringEnumConverter<AIMode>` subclass constructed with
+  `JsonNamingPolicy.CamelCase` (a bare `[JsonConverter(typeof(JsonStringEnumConverter<AIMode>))]`
+  serializes `"Confident"`, not the documented `"confident"` — the naming
+  policy has to be baked into a converter subclass since attribute
+  constructors can't take arguments), or it silently serializes as the wrong
+  shape on one side or the other. `AnalyzeAsync` never throws — SDK/timeout
+  failures are caught and mapped to `AIMode.Unavailable` with a `Reason`.
+  The Anthropic SDK client itself has no interface to mock, so it's wrapped
+  in a project-owned `IAnthropicMessagesClient` seam (see Testing Rules).
   Only the reconstruct (write) path calls `AnalyzeAsync` — read endpoints
   (`GET /incidents/{id}`) surface the persisted `Incident.Ai` value and never
-  re-invoke the AI service.
+  re-invoke the AI service. The Anthropic API key is never in
+  `appsettings.json` — see Locked Decisions. No retry/backoff policy is
+  configured explicitly on `AnthropicClient` — this is a deliberate reliance
+  on the SDK's own default retry behavior, not an oversight. `AnthropicClient`
+  is registered as a DI singleton constructed once at startup from whichever
+  `ApiKey` was resolved then — editing the `Anthropic:ApiKey` user-secret at
+  runtime requires an app restart to take effect. `Thinking` is explicitly
+  disabled on every request (`ThinkingConfigDisabled`) rather than left to
+  the model's default, since this is a bounded, single-shot schema-constrained
+  transform, not open-ended reasoning. `DescribeFailure` maps SDK exception
+  types to short, curated `Reason` strings — raw exception text, response
+  bodies, and request IDs must never reach the `Reason` field; that detail
+  belongs only in the server-side log call.
 - `IEventSourceConnector` — abstraction over event pull sources (MVP+).
   First implementation: MongoDB connector. Each connector knows how to
   reach a specific source type and pull events for a given window.

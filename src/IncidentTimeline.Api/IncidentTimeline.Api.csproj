@@ -4,6 +4,7 @@
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <UserSecretsId>IncidentTimeline.Api-b6f2c9e0-6d5a-4b7a-9b3f-2c7e4a1f8d3c</UserSecretsId>
   </PropertyGroup>
 
   <ItemGroup>
