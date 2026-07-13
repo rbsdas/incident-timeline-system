@@ -50,7 +50,7 @@ public class AnthropicIncidentAIServiceTests
         Events = [.. events]
     };
 
-    private static TimelineEventEntry Event(DateTime timestamp, bool? anomaly = null, string? id = null) => new()
+    private static TimelineEventEntry Event(DateTime timestamp, bool? anomaly = null, string? id = null, string? detail = null) => new()
     {
         Id = id ?? Guid.NewGuid().ToString(),
         Timestamp = timestamp,
@@ -58,6 +58,7 @@ public class AnthropicIncidentAIServiceTests
         Service = "payment-api",
         Type = "error",
         Message = "something happened",
+        Detail = detail,
         Anomaly = anomaly
     };
 
@@ -273,6 +274,78 @@ public class AnthropicIncidentAIServiceTests
         Assert.Contains("evt-anomaly", capturedPrompt);
         Assert.Contains("evt-001", capturedPrompt);
         Assert.DoesNotContain("evt-normal-2", capturedPrompt);
+    }
+
+    [Fact]
+    public async Task AnalyzeAsync_EventHasDetail_IncludesDetailInPrompt()
+    {
+        var client = new Mock<IAnthropicMessagesClient>();
+        string? capturedPrompt = null;
+        client
+            .Setup(c => c.CreateStructuredJsonAsync(
+                It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
+                It.IsAny<string>(), It.IsAny<int>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
+            .Callback<string, string, string, string, int, TimeSpan, CancellationToken>((_, userPrompt, _, _, _, _, _) => capturedPrompt = userPrompt)
+            .ReturnsAsync(ValidConfidentJson);
+
+        var sut = CreateSut(client);
+        var timeline = Timeline(Event(
+            new DateTime(2024, 3, 15, 14, 3, 0, DateTimeKind.Utc),
+            id: "evt-001",
+            detail: "NullReferenceException at PaymentProcessor.Charge"));
+
+        await sut.AnalyzeAsync(timeline);
+
+        Assert.NotNull(capturedPrompt);
+        Assert.Contains("detail=\"NullReferenceException at PaymentProcessor.Charge\"", capturedPrompt);
+    }
+
+    [Fact]
+    public async Task AnalyzeAsync_EventHasNoDetail_OmitsDetailFromPrompt()
+    {
+        var client = new Mock<IAnthropicMessagesClient>();
+        string? capturedPrompt = null;
+        client
+            .Setup(c => c.CreateStructuredJsonAsync(
+                It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
+                It.IsAny<string>(), It.IsAny<int>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
+            .Callback<string, string, string, string, int, TimeSpan, CancellationToken>((_, userPrompt, _, _, _, _, _) => capturedPrompt = userPrompt)
+            .ReturnsAsync(ValidConfidentJson);
+
+        var sut = CreateSut(client);
+        var timeline = Timeline(Event(new DateTime(2024, 3, 15, 14, 3, 0, DateTimeKind.Utc), id: "evt-001"));
+
+        await sut.AnalyzeAsync(timeline);
+
+        Assert.NotNull(capturedPrompt);
+        Assert.DoesNotContain("detail=", capturedPrompt);
+    }
+
+    [Fact]
+    public async Task AnalyzeAsync_DetailExceedsCap_TruncatesWithMarker()
+    {
+        var client = new Mock<IAnthropicMessagesClient>();
+        string? capturedPrompt = null;
+        client
+            .Setup(c => c.CreateStructuredJsonAsync(
+                It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
+                It.IsAny<string>(), It.IsAny<int>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
+            .Callback<string, string, string, string, int, TimeSpan, CancellationToken>((_, userPrompt, _, _, _, _, _) => capturedPrompt = userPrompt)
+            .ReturnsAsync(ValidConfidentJson);
+
+        var settings = new AnthropicSettings { MaxDetailCharsForAnalysis = 10 };
+        var sut = CreateSut(client, settings);
+        var fullDetail = "0123456789ABCDEFGHIJ";
+        var timeline = Timeline(Event(
+            new DateTime(2024, 3, 15, 14, 3, 0, DateTimeKind.Utc),
+            id: "evt-001",
+            detail: fullDetail));
+
+        await sut.AnalyzeAsync(timeline);
+
+        Assert.NotNull(capturedPrompt);
+        Assert.Contains("detail=\"0123456789…[truncated]\"", capturedPrompt);
+        Assert.DoesNotContain(fullDetail, capturedPrompt);
     }
 
     [Fact]

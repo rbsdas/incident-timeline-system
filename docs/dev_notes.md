@@ -128,6 +128,21 @@
      than relying on documented MongoDB version history alone — confirm dedup actually behaves as
      expected on `mongo:7.0` before closing this item, since the "should be fine on 7.0" reasoning
      above hasn't been tested against this project's actual container.
+
+  See also item **W.2** for the related LLM-prompt-specific `Detail` truncation concern
+  introduced by Feature 10.
+- [x] **W.2** — When `AnthropicIncidentAIService.BuildUserPrompt` sends
+  `TimelineEventEntry.Detail` to the LLM (Feature 10), it must be capped per-event —
+  `Detail` has the same "no enforced length cap" gap as `Message` (item **W**), but the
+  consequence differs: instead of MongoDB index bloat, an uncapped `Detail` (e.g. a full
+  raw stack trace) inflates LLM token cost and dilutes prompt signal-to-noise, multiplied
+  across up to `MaxEventsForAnalysis` (default 500) events. → resolved: capped at
+  `AnthropicSettings.MaxDetailCharsForAnalysis` (default 500 chars — enough for an
+  exception type + message + a few stack frames, the identifying signal for a root-cause
+  hypothesis) with a `"…[truncated]"` marker on cut. Distinct from item **W**, which is
+  about `IngestEventDto.Message` validation at ingestion time / MongoDB dedup index
+  bloat — this is scoped to `AnthropicIncidentAIService`'s prompt construction only and
+  never affects the persisted event or the `ai` response schema.
 - [ ] **X** — Feature 10 (`IIncidentAIService`/`AnthropicIncidentAIService`) wires
   `AnalyzeAsync` unconditionally into every `POST /incidents/reconstruct` call — there is no
   gate yet deciding whether to call the LLM at all. Every reconstruct call today makes a real,

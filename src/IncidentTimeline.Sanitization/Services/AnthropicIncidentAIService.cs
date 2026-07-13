@@ -78,7 +78,7 @@ public sealed class AnthropicIncidentAIService(
         try
         {
             var (events, truncatedCount) = ApplyEventCap(timeline.Events, config.MaxEventsForAnalysis);
-            var userPrompt = BuildUserPrompt(timeline, events);
+            var userPrompt = BuildUserPrompt(timeline, events, config.MaxDetailCharsForAnalysis);
 
             var json = await client.CreateStructuredJsonAsync(
                 SystemPrompt,
@@ -156,10 +156,11 @@ public sealed class AnthropicIncidentAIService(
         return (prioritized, events.Count - prioritized.Count);
     }
 
-    private static string BuildUserPrompt(SanitizedTimeline timeline, List<TimelineEventEntry> events)
+    private static string BuildUserPrompt(SanitizedTimeline timeline, List<TimelineEventEntry> events, int maxDetailChars)
     {
         var eventLines = events.Select(e =>
-            $"- eventId={e.Id} [{e.Timestamp:O}] source={e.Source} service={e.Service} type={e.Type} anomaly={e.Anomaly} message=\"{e.Message}\"");
+            $"- eventId={e.Id} [{e.Timestamp:O}] source={e.Source} service={e.Service} type={e.Type} anomaly={e.Anomaly} message=\"{e.Message}\"" +
+            (e.Detail is not null ? $" detail=\"{TruncateDetail(e.Detail, maxDetailChars)}\"" : ""));
 
         return $"""
             Incident window: {timeline.WindowStart:O} to {timeline.WindowEnd:O}
@@ -169,6 +170,9 @@ public sealed class AnthropicIncidentAIService(
             {string.Join('\n', eventLines)}
             """;
     }
+
+    private static string TruncateDetail(string detail, int maxChars) =>
+        detail.Length > maxChars ? detail[..maxChars] + "…[truncated]" : detail;
 
     // Curated, caller-safe messages only — full exception detail (including any request ID or
     // nested response body) stays in the logger.LogWarning call site, never in this return value.
