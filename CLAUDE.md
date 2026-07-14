@@ -9,8 +9,9 @@ Cause (TTRC).
 ## Current Stage
 POC pipeline (ingestion → normalization → reconstruction → REST API) is
 complete; MVP work has started landing incrementally on top of it —
-`ISanitizationService` has full PII scrubbing and `IIncidentAIService` has a
-real Anthropic-backed implementation (see Key Interfaces below). Still no
+`ISanitizationService` has full PII scrubbing, `IIncidentAIService` has a
+real Anthropic-backed implementation, and `IIncidentContextRetriever` has a
+static curated-corpus implementation (see Key Interfaces below). Still no
 frontend, no auth.
 
 ## Architecture
@@ -157,23 +158,46 @@ current window, even after a window update.
   constructors can't take arguments), or it silently serializes as the wrong
   shape on one side or the other. `AnalyzeAsync` never throws — SDK/timeout
   failures are caught and mapped to `AIMode.Unavailable` with a `Reason`.
-  The Anthropic SDK client itself has no interface to mock, so it's wrapped
-  in a project-owned `IAnthropicMessagesClient` seam (see Testing Rules).
-  Only the reconstruct (write) path calls `AnalyzeAsync` — read endpoints
-  (`GET /incidents/{id}`) surface the persisted `Incident.Ai` value and never
-  re-invoke the AI service. The Anthropic API key is never in
-  `appsettings.json` — see Locked Decisions. No retry/backoff policy is
-  configured explicitly on `AnthropicClient` — this is a deliberate reliance
-  on the SDK's own default retry behavior, not an oversight. `AnthropicClient`
-  is registered as a DI singleton constructed once at startup from whichever
-  `ApiKey` was resolved then — editing the `Anthropic:ApiKey` user-secret at
-  runtime requires an app restart to take effect. `Thinking` is explicitly
-  disabled on every request (`ThinkingConfigDisabled`) rather than left to
-  the model's default, since this is a bounded, single-shot schema-constrained
+  Signature is `AnalyzeAsync(SanitizedTimeline timeline, IEnumerable<ReferenceIncident>? context, CancellationToken ct)`
+  — the `context` parameter (Feature 10b) is injected into the prompt as a
+  "similar past incidents" section and echoed back on `AIResult.ReferenceIncidents`
+  (confident and unavailable modes only, never humble — see
+  `IIncidentContextRetriever` below). `context` is nullable because the
+  never-throws guarantee applies to a null argument too, not just the one
+  real caller's normal (non-null) input — see `dev_notes.md` item **Y**. The Anthropic SDK client itself has no
+  interface to mock, so it's wrapped in a project-owned
+  `IAnthropicMessagesClient` seam (see Testing Rules). Only the reconstruct
+  (write) path calls `AnalyzeAsync` — read endpoints (`GET /incidents/{id}`)
+  surface the persisted `Incident.Ai` value and never re-invoke the AI
+  service. The Anthropic API key is never in `appsettings.json` — see Locked
+  Decisions. No retry/backoff policy is configured explicitly on
+  `AnthropicClient` — this is a deliberate reliance on the SDK's own default
+  retry behavior, not an oversight. `AnthropicClient` is registered as a DI
+  singleton constructed once at startup from whichever `ApiKey` was resolved
+  then — editing the `Anthropic:ApiKey` user-secret at runtime requires an
+  app restart to take effect. `Thinking` is explicitly disabled on every
+  request (`ThinkingConfigDisabled`) rather than left to the model's
+  default, since this is a bounded, single-shot schema-constrained
   transform, not open-ended reasoning. `DescribeFailure` maps SDK exception
   types to short, curated `Reason` strings — raw exception text, response
   bodies, and request IDs must never reach the `Reason` field; that detail
   belongs only in the server-side log call.
+- `IIncidentContextRetriever` — abstraction over retrieval of reference
+  context (similar past incidents) injected into the LLM prompt (MVP+).
+  Implemented at MVP by `StaticIncidentContextRetriever` — a 6-entry corpus
+  embedded in code (same pattern as `AnthropicIncidentAIService`'s embedded
+  system prompt/schema constants — no file loading), matched heuristically
+  by service/type overlap with the current timeline, capped at
+  `StaticContextRetrieverSettings.MaxResults` (`IOptions`-configurable,
+  default 3). Swappable to a Qdrant-backed `VectorIncidentContextRetriever`
+  at Scaling Phase 1 with no call-site change. The interface is documented
+  as never-throws — a retrieval failure must degrade to an empty result,
+  not fail the reconstruct call, since the future vector-DB implementation
+  is a real network call and this one isn't. Only invoked from
+  `ReconstructionService.AttemptConfidentAnalysisAsync`, which bundles
+  retrieval with `AnalyzeAsync` into a single unit specifically so Feature
+  11's dual-mode gate (not yet built) can wrap both together — see
+  `dev_notes.md` item **X**.
 - `IEventSourceConnector` — abstraction over event pull sources (MVP+).
   First implementation: MongoDB connector. Each connector knows how to
   reach a specific source type and pull events for a given window.

@@ -42,6 +42,13 @@ public class AIResult
     [BsonIgnoreIfNull]
     public int? TruncatedEventCount { get; set; }
 
+    // Populated only within the confident-mode analysis attempt (success or the resulting
+    // unavailable failure) — never on humble-mode results, since humble mode never retrieves
+    // context in the first place. See ReconstructionService.AttemptConfidentAnalysisAsync.
+    [BsonElement("referenceIncidents")]
+    [BsonIgnoreIfNull]
+    public List<ReferenceIncident>? ReferenceIncidents { get; set; }
+
     // Humble + unavailable mode (Reason shared by both)
     [BsonElement("reason")]
     [BsonIgnoreIfNull]

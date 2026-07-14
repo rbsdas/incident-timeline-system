@@ -28,7 +28,10 @@ public sealed class AnthropicIncidentAIService(
 
         Frame root cause hypotheses as ranked suggestions, not conclusions — an engineer will
         review them. Cite the specific triggering event for each hypothesis. Do not invent
-        events, services, or timestamps that are not present in the supplied timeline.
+        events, services, or timestamps that are not present in the supplied timeline. You may
+        also be given summaries of similar past incidents as reference context — treat these as
+        supplementary background only, never as confirmed causes; every hypothesis must still be
+        grounded solely in the current timeline's own events.
         """;
 
     private const string ConfidentModeSchema = """
@@ -71,14 +74,19 @@ public sealed class AnthropicIncidentAIService(
         PropertyNameCaseInsensitive = true
     };
 
-    public async Task<AIResult> AnalyzeAsync(SanitizedTimeline timeline, CancellationToken cancellationToken = default)
+    public async Task<AIResult> AnalyzeAsync(
+        SanitizedTimeline timeline,
+        IEnumerable<ReferenceIncident>? context,
+        CancellationToken cancellationToken = default)
     {
         var config = settings.Value;
+        var referenceIncidents = context as IReadOnlyList<ReferenceIncident> ?? context?.ToList() ?? [];
+        var echoedReferenceIncidents = referenceIncidents.Count > 0 ? referenceIncidents.ToList() : null;
 
         try
         {
             var (events, truncatedCount) = ApplyEventCap(timeline.Events, config.MaxEventsForAnalysis);
-            var userPrompt = BuildUserPrompt(timeline, events, config.MaxDetailCharsForAnalysis);
+            var userPrompt = BuildUserPrompt(timeline, events, config.MaxDetailCharsForAnalysis, referenceIncidents);
 
             var json = await client.CreateStructuredJsonAsync(
                 SystemPrompt,
@@ -101,7 +109,8 @@ public sealed class AnthropicIncidentAIService(
                 return new AIResult
                 {
                     Mode = AIMode.Unavailable,
-                    Reason = "AI response referenced an event not present in the source timeline."
+                    Reason = "AI response referenced an event not present in the source timeline.",
+                    ReferenceIncidents = echoedReferenceIncidents
                 };
             }
 
@@ -124,19 +133,20 @@ public sealed class AnthropicIncidentAIService(
                         }
                     })
                     .ToList(),
-                TruncatedEventCount = truncatedCount > 0 ? truncatedCount : null
+                TruncatedEventCount = truncatedCount > 0 ? truncatedCount : null,
+                ReferenceIncidents = echoedReferenceIncidents
             };
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
             // Our own timeout CTS fired, not the caller's token — treat as an unavailable-mode failure.
             logger.LogWarning("[AnthropicIncidentAIService] AI analysis timed out for incident {IncidentId}", timeline.IncidentId);
-            return new AIResult { Mode = AIMode.Unavailable, Reason = "Request to the AI provider timed out." };
+            return new AIResult { Mode = AIMode.Unavailable, Reason = "Request to the AI provider timed out.", ReferenceIncidents = echoedReferenceIncidents };
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             logger.LogWarning(ex, "[AnthropicIncidentAIService] AI analysis unavailable for incident {IncidentId}", timeline.IncidentId);
-            return new AIResult { Mode = AIMode.Unavailable, Reason = DescribeFailure(ex) };
+            return new AIResult { Mode = AIMode.Unavailable, Reason = DescribeFailure(ex), ReferenceIncidents = echoedReferenceIncidents };
         }
     }
 
@@ -156,19 +166,29 @@ public sealed class AnthropicIncidentAIService(
         return (prioritized, events.Count - prioritized.Count);
     }
 
-    private static string BuildUserPrompt(SanitizedTimeline timeline, List<TimelineEventEntry> events, int maxDetailChars)
+    private static string BuildUserPrompt(
+        SanitizedTimeline timeline, List<TimelineEventEntry> events, int maxDetailChars,
+        IReadOnlyList<ReferenceIncident> referenceIncidents)
     {
         var eventLines = events.Select(e =>
             $"- eventId={e.Id} [{e.Timestamp:O}] source={e.Source} service={e.Service} type={e.Type} anomaly={e.Anomaly} message=\"{e.Message}\"" +
             (e.Detail is not null ? $" detail=\"{TruncateDetail(e.Detail, maxDetailChars)}\"" : ""));
 
-        return $"""
+        var basePrompt = $"""
             Incident window: {timeline.WindowStart:O} to {timeline.WindowEnd:O}
             Services involved: {string.Join(", ", timeline.Services)}
 
             Timeline events (chronological):
             {string.Join('\n', eventLines)}
             """;
+
+        if (referenceIncidents.Count == 0)
+            return basePrompt;
+
+        var referenceLines = referenceIncidents.Select(r => $"- {r.IncidentId}: {r.Summary}");
+        return basePrompt +
+            "\n\nSimilar past incidents (for reference only, do not treat as ground truth):\n" +
+            string.Join('\n', referenceLines);
     }
 
     private static string TruncateDetail(string detail, int maxChars) =>

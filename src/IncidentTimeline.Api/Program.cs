@@ -63,6 +63,11 @@ builder.Services.AddSingleton<IIngestionService, IngestionService>();
 // Sanitization
 builder.Services.AddSingleton<ISanitizationService, SanitizationService>();
 
+// Incident context retrieval
+builder.Services.Configure<StaticContextRetrieverSettings>(
+    builder.Configuration.GetSection("StaticContextRetriever"));
+builder.Services.AddSingleton<IIncidentContextRetriever, StaticIncidentContextRetriever>();
+
 // AI (Anthropic)
 builder.Services.Configure<AnthropicSettings>(
     builder.Configuration.GetSection("Anthropic"));

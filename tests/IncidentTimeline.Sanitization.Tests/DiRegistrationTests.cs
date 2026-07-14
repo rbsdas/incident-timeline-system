@@ -66,4 +66,31 @@ public class DiRegistrationTests
 
         Assert.Same(first, second);
     }
+
+    [Fact]
+    public void IIncidentContextRetriever_ResolvesAsStaticIncidentContextRetriever()
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton(Options.Create(new StaticContextRetrieverSettings()));
+        services.AddSingleton<IIncidentContextRetriever, StaticIncidentContextRetriever>();
+
+        var provider = services.BuildServiceProvider();
+        var resolved = provider.GetRequiredService<IIncidentContextRetriever>();
+
+        Assert.IsType<StaticIncidentContextRetriever>(resolved);
+    }
+
+    [Fact]
+    public void IIncidentContextRetriever_ResolvedViaSingleton_ReturnsSameInstance()
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton(Options.Create(new StaticContextRetrieverSettings()));
+        services.AddSingleton<IIncidentContextRetriever, StaticIncidentContextRetriever>();
+
+        var provider = services.BuildServiceProvider();
+        var first = provider.GetRequiredService<IIncidentContextRetriever>();
+        var second = provider.GetRequiredService<IIncidentContextRetriever>();
+
+        Assert.Same(first, second);
+    }
 }

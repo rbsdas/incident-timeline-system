@@ -4,6 +4,7 @@ using IncidentTimeline.Reconstruction.Repositories;
 using IncidentTimeline.Reconstruction.Services;
 using IncidentTimeline.Sanitization.Models;
 using IncidentTimeline.Sanitization.Services;
+using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 
 namespace IncidentTimeline.Reconstruction.Tests;
@@ -13,6 +14,7 @@ public class ReconstructionServiceTests
     private readonly Mock<IEventQueryRepository> _eventRepo = new();
     private readonly Mock<IIncidentRepository> _incidentRepo = new();
     private readonly Mock<ISanitizationService> _sanitization = new();
+    private readonly Mock<IIncidentContextRetriever> _contextRetriever = new();
     private readonly Mock<IIncidentAIService> _aiService = new();
     private readonly ReconstructionService _sut;
 
@@ -33,11 +35,17 @@ public class ReconstructionServiceTests
                 Events = t.Events
             });
 
+        _contextRetriever
+            .Setup(c => c.GetRelevantContextAsync(It.IsAny<SanitizedTimeline>(), default))
+            .ReturnsAsync([]);
+
         _aiService
-            .Setup(a => a.AnalyzeAsync(It.IsAny<SanitizedTimeline>(), default))
+            .Setup(a => a.AnalyzeAsync(It.IsAny<SanitizedTimeline>(), It.IsAny<IEnumerable<ReferenceIncident>>(), default))
             .ReturnsAsync(new AIResult { Mode = AIMode.Confident, Summary = "test summary" });
 
-        _sut = new ReconstructionService(_eventRepo.Object, _incidentRepo.Object, _sanitization.Object, _aiService.Object);
+        _sut = new ReconstructionService(
+            _eventRepo.Object, _incidentRepo.Object, _sanitization.Object, _contextRetriever.Object,
+            _aiService.Object, NullLogger<ReconstructionService>.Instance);
     }
 
     // ── ReconstructAsync ─────────────────────────────────────────────────────
@@ -308,7 +316,7 @@ public class ReconstructionServiceTests
     {
         var aiResult = new AIResult { Mode = AIMode.Confident, Summary = "root cause summary" };
         _aiService
-            .Setup(a => a.AnalyzeAsync(It.IsAny<SanitizedTimeline>(), default))
+            .Setup(a => a.AnalyzeAsync(It.IsAny<SanitizedTimeline>(), It.IsAny<IEnumerable<ReferenceIncident>>(), default))
             .ReturnsAsync(aiResult);
         _eventRepo
             .Setup(r => r.GetByWindowAsync(It.IsAny<DateTime>(), It.IsAny<DateTime>(), It.IsAny<IReadOnlyList<string>?>(), default))
@@ -325,7 +333,7 @@ public class ReconstructionServiceTests
     {
         var unavailable = new AIResult { Mode = AIMode.Unavailable, Reason = "timed out" };
         _aiService
-            .Setup(a => a.AnalyzeAsync(It.IsAny<SanitizedTimeline>(), default))
+            .Setup(a => a.AnalyzeAsync(It.IsAny<SanitizedTimeline>(), It.IsAny<IEnumerable<ReferenceIncident>>(), default))
             .ReturnsAsync(unavailable);
         _eventRepo
             .Setup(r => r.GetByWindowAsync(It.IsAny<DateTime>(), It.IsAny<DateTime>(), It.IsAny<IReadOnlyList<string>?>(), default))
@@ -336,6 +344,54 @@ public class ReconstructionServiceTests
         Assert.NotNull(result);
         Assert.Equal(AIMode.Unavailable, result.Ai?.Mode);
         _incidentRepo.Verify(r => r.UpsertAsync(It.IsAny<Incident>(), default), Times.Once);
+    }
+
+    [Fact]
+    public async Task ReconstructAsync_RetrievedContext_IsThreadedThroughToAIService()
+    {
+        // Proves the context IIncidentContextRetriever returns actually reaches AnalyzeAsync,
+        // not just that the constructor wires up without crashing (It.IsAny<> setups elsewhere
+        // in this file don't catch a bug that drops the retrieved context and passes [] instead).
+        var retrievedContext = new List<ReferenceIncident>
+        {
+            new() { IncidentId = "INC-1001", Summary = "A similar past incident.", Similarity = 0.8 }
+        };
+        _contextRetriever
+            .Setup(c => c.GetRelevantContextAsync(It.IsAny<SanitizedTimeline>(), default))
+            .ReturnsAsync(retrievedContext);
+        _eventRepo
+            .Setup(r => r.GetByWindowAsync(It.IsAny<DateTime>(), It.IsAny<DateTime>(), It.IsAny<IReadOnlyList<string>?>(), default))
+            .ReturnsAsync([]);
+
+        await _sut.ReconstructAsync(Request("14:00", "15:00"));
+
+        _aiService.Verify(a => a.AnalyzeAsync(
+            It.IsAny<SanitizedTimeline>(),
+            It.Is<IEnumerable<ReferenceIncident>>(c => c.SequenceEqual(retrievedContext)),
+            default), Times.Once);
+    }
+
+    [Fact]
+    public async Task ReconstructAsync_ContextRetrieverThrows_DegradesToEmptyContextAndStillSucceeds()
+    {
+        // IIncidentContextRetriever is documented as never-throws; this is the defensive backstop
+        // in AttemptConfidentAnalysisAsync for a future implementation that violates the contract
+        // (e.g. VectorIncidentContextRetriever's real network call at Scaling Phase 1) — a
+        // retrieval failure must degrade to empty context, not fail the whole reconstruct.
+        _contextRetriever
+            .Setup(c => c.GetRelevantContextAsync(It.IsAny<SanitizedTimeline>(), default))
+            .ThrowsAsync(new InvalidOperationException("simulated retriever failure"));
+        _eventRepo
+            .Setup(r => r.GetByWindowAsync(It.IsAny<DateTime>(), It.IsAny<DateTime>(), It.IsAny<IReadOnlyList<string>?>(), default))
+            .ReturnsAsync([]);
+
+        var result = await _sut.ReconstructAsync(Request("14:00", "15:00"));
+
+        Assert.NotNull(result);
+        _aiService.Verify(a => a.AnalyzeAsync(
+            It.IsAny<SanitizedTimeline>(),
+            It.Is<IEnumerable<ReferenceIncident>>(c => !c.Any()),
+            default), Times.Once);
     }
 
     // ── GetIncidentAsync ──────────────────────────────────────────────────────
@@ -357,7 +413,7 @@ public class ReconstructionServiceTests
 
         Assert.NotNull(result);
         Assert.Same(storedAi, result.Ai);
-        _aiService.Verify(a => a.AnalyzeAsync(It.IsAny<SanitizedTimeline>(), default), Times.Never);
+        _aiService.Verify(a => a.AnalyzeAsync(It.IsAny<SanitizedTimeline>(), It.IsAny<IEnumerable<ReferenceIncident>>(), default), Times.Never);
     }
 
     // ── GetEventsForIncidentAsync ─────────────────────────────────────────────

@@ -4,6 +4,7 @@ using IncidentTimeline.Reconstruction.Dtos;
 using IncidentTimeline.Reconstruction.Repositories;
 using IncidentTimeline.Sanitization.Models;
 using IncidentTimeline.Sanitization.Services;
+using Microsoft.Extensions.Logging;
 using MongoDB.Bson;
 
 namespace IncidentTimeline.Reconstruction.Services;
@@ -12,7 +13,9 @@ public class ReconstructionService(
     IEventQueryRepository eventQueryRepository,
     IIncidentRepository incidentRepository,
     ISanitizationService sanitizationService,
-    IIncidentAIService aiService) : IReconstructionService
+    IIncidentContextRetriever contextRetriever,
+    IIncidentAIService aiService,
+    ILogger<ReconstructionService> logger) : IReconstructionService
 {
     public async Task<ReconstructResponse?> ReconstructAsync(
         ReconstructRequest request,
@@ -51,7 +54,7 @@ public class ReconstructionService(
         // Unconditional confident-mode attempt on every reconstruct — Feature 11's dual-mode
         // gate will later decide whether to call this at all. Never throws; failures surface
         // as AIResult.Mode == Unavailable.
-        var aiResult = await aiService.AnalyzeAsync(sanitized, cancellationToken);
+        var aiResult = await AttemptConfidentAnalysisAsync(sanitized, cancellationToken);
 
         var eventCount = events.Count;
         var anomalyCount = events.Count(e => e.Anomaly == true);
@@ -96,6 +99,33 @@ public class ReconstructionService(
             Ai = incident.Ai,
             Timeline = events.Select(ToTimelineItem).ToList()
         };
+    }
+
+    // Feature 11's dual-mode gate will wrap this single call with a threshold check,
+    // branching to a directly-constructed humble-mode AIResult otherwise (see
+    // dev_notes.md item X). Context retrieval is bundled here rather than called
+    // separately beforehand so the gate short-circuits both together — a thin-signal
+    // incident that resolves to humble mode should never pay for context retrieval
+    // either (matters once Scaling Phase 1 swaps in a real vector-DB call). Called
+    // unconditionally today because no gate exists yet — same deliberate temporary
+    // state AnalyzeAsync alone was in before this feature.
+    private async Task<AIResult> AttemptConfidentAnalysisAsync(
+        SanitizedTimeline sanitized, CancellationToken cancellationToken)
+    {
+        IEnumerable<ReferenceIncident> context;
+        try
+        {
+            context = await contextRetriever.GetRelevantContextAsync(sanitized, cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // IIncidentContextRetriever is documented as never-throws; this is a defensive
+            // backstop for a future implementation (e.g. VectorIncidentContextRetriever's real
+            // network call) that violates the contract — degrade rather than fail the reconstruct.
+            logger.LogWarning(ex, "[ReconstructionService] Context retrieval failed for incident {IncidentId}; proceeding without reference context", sanitized.IncidentId);
+            context = [];
+        }
+        return await aiService.AnalyzeAsync(sanitized, context, cancellationToken);
     }
 
     public async Task<ReconstructResponse?> GetIncidentAsync(
