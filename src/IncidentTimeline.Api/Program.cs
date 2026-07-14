@@ -10,6 +10,7 @@ using IncidentTimeline.Ingestion.Configuration;
 using IncidentTimeline.Ingestion.Repositories;
 using IncidentTimeline.Ingestion.Services;
 using IncidentTimeline.Normalization.Services;
+using IncidentTimeline.Reconstruction.Configuration;
 using IncidentTimeline.Reconstruction.Repositories;
 using IncidentTimeline.Reconstruction.Services;
 using IncidentTimeline.Sanitization.Configuration;
@@ -94,6 +95,8 @@ builder.Services.AddKeyedSingleton<IEventSourceConnector, MongoDbEventSourceConn
 builder.Services.AddSingleton<IEventSourceConnectorResolver, EventSourceConnectorResolver>();
 
 // Reconstruction
+builder.Services.Configure<ConfidentModeGateSettings>(
+    builder.Configuration.GetSection("ConfidentModeGate"));
 builder.Services.AddSingleton<IEventQueryRepository, MongoEventQueryRepository>();
 builder.Services.AddSingleton<IIncidentRepository, MongoIncidentRepository>();
 builder.Services.AddSingleton<IReconstructionService, ReconstructionService>();

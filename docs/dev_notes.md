@@ -147,7 +147,7 @@
   about `IngestEventDto.Message` validation at ingestion time / MongoDB dedup index
   bloat — this is scoped to `AnthropicIncidentAIService`'s prompt construction only and
   never affects the persisted event or the `ai` response schema.
-- [ ] **X** — Feature 10 (`IIncidentAIService`/`AnthropicIncidentAIService`) wires
+- [x] **X** — Feature 10 (`IIncidentAIService`/`AnthropicIncidentAIService`) wires
   `AnalyzeAsync` unconditionally into every `POST /incidents/reconstruct` call — there is no
   gate yet deciding whether to call the LLM at all. Every reconstruct call today makes a real,
   billable Anthropic API request (confident-mode attempt), even for thin-signal incidents that
@@ -167,6 +167,49 @@
   `VectorIncidentContextRetriever`, a real vector-DB call). Humble-mode `AIResult`s constructed
   directly in .NET must leave `ReferenceIncidents` unset/null — humble mode never retrieves
   context, by design (see the Locked Decisions "Reference-incident context scope" row).
+
+  → resolved: `ReconstructionService.ReconstructAsync` now calls
+  `EvaluateConfidentModeGate(sanitized, gateSettings.Value)` immediately after sanitization and
+  before `AttemptConfidentAnalysisAsync`. Thresholds come from `ConfidentModeGateSettings`
+  (config section `ConfidentModeGate`), matching the "Confident Mode Rules" table below — these
+  are now live and enforced, not just documented defaults. On any threshold failure,
+  `BuildHumbleResult` constructs a `humble`-mode `AIResult` directly in .NET;
+  `AttemptConfidentAnalysisAsync` — and therefore both context retrieval and the LLM call — is
+  never invoked in that case. `PullReconstructionService.ReconstructFromConnectorAsync` inherits
+  the gate automatically (it delegates entirely to `ReconstructionService.ReconstructAsync`, no
+  separate AI-invocation path), so both push and pull reconstruction are covered with no
+  additional change. See item **AC** for implementation decisions not fully specified by the
+  original design docs.
+
+  **Real-API verification note (relevant to item AA):** before Feature 11, any reconstruct call
+  reached `AnalyzeAsync` unconditionally, so manual verification of item AA only required any
+  reconstruct call. As of Feature 11, real-API verification requires a gate-passing
+  (confident-shaped: 1+ deployment event, 15+ events, 2+ sources, within 30 minutes) payload —
+  a thin manual test payload that previously reached the LLM will now resolve to `humble` and
+  never call the API.
+
+- [x] **AC** — Feature 11 implementation decisions not fully specified by `design_document.md`/
+  `api-spec.md` at the time this item was picked up, resolved with the user before implementation:
+  - **Correlation window** is the full event span (`latest − earliest` timestamp across *all*
+    events in the sanitized timeline), evaluated as a threshold like the other three — not a
+    filter on which events count toward them. Now documented directly in `design_document.md`
+    §9, not only here.
+  - **Most anomalous event** (humble mode's `mostAnomalousEvent`): the earliest event with
+    `anomaly == true`; if none are flagged, the earliest event with `type == "error"`; if
+    neither exists, the field is omitted. Same-timestamp ties are broken by the timeline's
+    original event order (`OrderBy`'s stable sort) — undefined by the original spec, calling it
+    out rather than leaving it silent.
+  - **`reason`/`missingSignal` scope**: both enumerate **every** failed confident-mode
+    condition, not a partial subset. The pre-existing worked example in `design_document.md`/
+    `api-spec.md` turned out to cite a different partial subset of failed conditions in `reason`
+    vs. `missingSignal` (internally inconsistent with itself for its own numbers — 8 events < 15
+    also fails but wasn't listed in the old `missingSignal`), so it wasn't a literal spec to
+    replicate. Both docs' worked humble-mode examples were rewritten to be consistent with this
+    rule.
+  - **Settings naming**: `ConfidentModeGateSettings` (config section `ConfidentModeGate`) —
+    named for what it configures (confident-mode thresholds), matching how `AnthropicSettings`/
+    `StaticContextRetrieverSettings` are named for their own scope rather than the broader
+    feature area, even though every doc calls the feature itself "the dual-mode gate."
 
 - [x] **Y** — `AnthropicIncidentAIService.AnalyzeAsync`'s "never throws" guarantee had an
   unguarded gap introduced by Feature 10b: the `context` parameter was dereferenced
@@ -514,6 +557,10 @@ Phase 1 adds rule-based detection.
 
 ## 🔧 Confident Mode Rules (all configurable via env/config)
 
+**Live and enforced as of Feature 11 (item X)** — see `ConfidentModeGateSettings`
+(config section `ConfidentModeGate`), evaluated by
+`ReconstructionService.EvaluateConfidentModeGate`.
+
 | Rule | Default Value |
 |------|--------------|
 | Minimum deployment events in window | 1 |
@@ -550,7 +597,7 @@ All conditions must be met for confident mode. Any failure → humble mode.
 | Stage | Focus | Duration |
 |-------|-------|----------|
 | POC | Ingest → normalize → reconstruct → REST API. 2 sources. No AI, no auth. | 2 weeks |
-| MVP | Pull connector (MongoDB, architecture-proof demo via a separate hand-seeded instance), AI layer (Sonnet 5, static context retriever — implemented, Feature 10b), dual-mode, sanitization, API key auth. File connector and queue source deferred post-MVP. | 2 weeks |
+| MVP | Pull connector (MongoDB, architecture-proof demo via a separate hand-seeded instance), AI layer (Sonnet 5, static context retriever — implemented, Feature 10b), dual-mode gate — implemented, Feature 11, sanitization, API key auth. File connector and queue source deferred post-MVP. | 2 weeks |
 | Post-MVP (immediately following) | File/directory connector + real mapping-profile layer, then RAG (Qdrant/embeddings swapped into the existing `IIncidentContextRetriever` seam) — prioritized ahead of rule-based anomaly detection and the React dashboard as the more differentiating capability. | TBD |
 | Scaling 1 | Remaining items: rule-based anomaly detection, React dashboard | 2 weeks |
 | Scaling 2+ | Python microservice extraction, fine-tuned model, Azure deployment | TBD |

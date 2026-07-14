@@ -213,7 +213,7 @@ Reconstruction and persistence are one atomic operation.
 | `createdAt` | string (UTC) | Timestamp of first reconstruction |
 | `updatedAt` | string (UTC) | Timestamp of most recent reconstruction |
 | `timeline` | array | Chronologically ordered event summaries assembled at request time from the events collection — never stored on the incident document. See timeline entry fields below. |
-| `ai` | object\|null | `null` when the AI layer was never invoked for this incident (records predating Feature 10, or the dual-mode gate skipping the call — see Feature 11 in `dev_notes.md`). Otherwise an object with `mode: confident\|humble\|unavailable` — see AI fields below. As of Feature 10, every newly-reconstructed incident gets a real (non-null) `ai` value: `confident` on a successful analysis, `unavailable` if the AI call itself failed. `humble` mode is not yet produced (Feature 11's dual-mode gate). As of Feature 10b, `confident` and `unavailable` also carry an optional `referenceIncidents` array — see AI fields below. |
+| `ai` | object\|null | `null` when the AI layer was never invoked for this incident (records predating Feature 10). Otherwise an object with `mode: confident\|humble\|unavailable` — see AI fields below. Every newly-reconstructed incident gets a real (non-null) `ai` value: `confident` on a successful analysis that met the dual-mode gate's signal-quality thresholds, `humble` when the gate's thresholds weren't met (Feature 11 — see `dev_notes.md` item **X**; the LLM is never called in this case), `unavailable` if the AI call itself failed after the gate passed. As of Feature 10b, `confident` and `unavailable` also carry an optional `referenceIncidents` array — see AI fields below. |
 
 #### Timeline entry fields
 
@@ -258,11 +258,11 @@ Reconstruction and persistence are one atomic operation.
 ```
 
 ```json
-// Humble mode — signal too thin for a confident hypothesis (not yet producible — Feature 11)
+// Humble mode — signal too thin for a confident hypothesis
 "ai": {
   "mode": "humble",
-  "reason": "Signal quality below the confident-mode threshold: only 1 source, 8 events (minimum 15).",
-  "missingSignal": "No deployment event in window; fewer than the required 2 sources.",
+  "reason": "Signal quality below the confident-mode threshold: no deployment events (minimum 1), 8 events (minimum 15), only 1 source(s) (minimum 2).",
+  "missingSignal": "No deployment event in window; fewer than the required 15 events; fewer than the required 2 sources.",
   "mostAnomalousEvent": {
     "eventId": "evt-004",
     "timestamp": "2024-03-15T14:03:22Z",
@@ -271,6 +271,15 @@ Reconstruction and persistence are one atomic operation.
   }
 }
 ```
+
+`reason` and `missingSignal` on a `humble` result both enumerate **every** confident-mode
+condition that failed, not just one — the example above lists all three conditions that
+actually fail for its numbers (0 deployment events, 8 total events, 1 source). The four
+confident-mode conditions (1+ deployment event, 15+ events, 2+ sources, within a 30-minute
+correlation window — all `IOptions`-configurable) are evaluated entirely in .NET before any
+AI call; `mostAnomalousEvent` is the earliest `anomaly: true` event, or if none are flagged,
+the earliest `type: "error"` event, or omitted if neither exists. See `dev_notes.md` item
+**X** and `design_document.md` §9 for the full gate definition.
 
 ```json
 // Unavailable mode — invoked but failed (e.g. AI provider timeout, auth error, rate limit)
@@ -474,9 +483,9 @@ Same response shape as `POST /incidents/reconstruct`. The caller cannot distingu
 - All timestamps in responses are UTC ISO 8601.
 - Events within 500ms of each other should be treated as potentially concurrent — ordering within that threshold is not guaranteed to be meaningful.
 - The `anomaly` field on ingested events is optional and for seed/test use only. The ingestion DTO must never require it.
-- The `ai` field is always present in the reconstruct response. Before Feature 10 it was always `null`; as of Feature 10, every newly-reconstructed incident gets a real `confident`- or `unavailable`-mode value (see the `ai` field description above). This keeps the response shape stable across that transition — no client code needs to change to start receiving real `ai` data.
+- The `ai` field is always present in the reconstruct response. Before Feature 10 it was always `null`; as of Feature 10, every newly-reconstructed incident gets a real `confident`- or `unavailable`-mode value; as of Feature 11, `humble` is also live (see the `ai` field description above). This keeps the response shape stable across those transitions — no client code needs to change to start receiving real `ai` data.
 - Data reaching the AI layer is sanitized by `ISanitizationService` before the LLM call. Sanitization is **best-effort regex-based PII detection, not a completeness guarantee** — it covers email addresses, phone numbers, IP addresses, and secrets/tokens (`Bearer` tokens, `key=`/`token=`/`secret=`-style assignments, common credential prefixes). It does not catch every possible PII shape (e.g. SSNs, credit card numbers, internal hostnames, or generic user identifiers are not currently detected).
-- `ISanitizationService.Sanitize` runs on every `POST /incidents/reconstruct` and `/reconstruct/pull` call, immediately before `IIncidentAIService.AnalyzeAsync` (Feature 10) — the LLM never sees unsanitized event data. This endpoint's own `timeline`/`message` fields are still built from the raw, unsanitized events regardless; sanitization only affects what reaches the AI layer, not this endpoint's `timeline` response. Feature 10 wires the AI call in unconditionally on every reconstruct — there is no gate yet deciding whether to call it at all (see `dev_notes.md` item **X**); Feature 11's dual-mode gate will add that.
+- `ISanitizationService.Sanitize` runs on every `POST /incidents/reconstruct` and `/reconstruct/pull` call, immediately before `IIncidentAIService.AnalyzeAsync` (Feature 10) — the LLM never sees unsanitized event data. This endpoint's own `timeline`/`message` fields are still built from the raw, unsanitized events regardless; sanitization only affects what reaches the AI layer, not this endpoint's `timeline` response. As of Feature 11, the AI call is no longer unconditional: the dual-mode gate (see `dev_notes.md` item **X**) evaluates the confident-mode thresholds first and only calls `AnalyzeAsync` (and retrieves context) when they're met — a thin-signal reconstruct resolves to `humble` mode without ever reaching the LLM.
 - The `timeline` array in all responses is assembled at request time by querying the events collection. It is never stored on the incident document. The incident document stores metadata and cached counts only.
 - Events never carry an `incidentId` field. The relationship between an event and an incident is the reconstruction window query — established at read time, not at ingestion time.
 - `GET /incidents/{id}` and `POST /incidents/reconstruct` return the same response shape. This is intentional — clients can re-display a stored incident without calling reconstruct again.

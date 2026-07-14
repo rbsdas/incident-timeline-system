@@ -132,8 +132,8 @@ private async Task<AIResult> AttemptConfidentAnalysisAsync(SanitizedTimeline san
 `AnalyzeAsync(SanitizedTimeline timeline, CancellationToken ct)` — no
 `context` parameter, since `IIncidentContextRetriever` (Feature 10b) was a
 separate, not-yet-built feature at that point. Feature 10 also only ever
-returns `confident` or `unavailable` mode — the dual-mode gate that would
-produce `humble` mode is Feature 11.
+returned `confident` or `unavailable` mode — the dual-mode gate that produces
+`humble` mode was added in Feature 11 (see below and `dev_notes.md` item **X**).
 
 **As shipped in Feature 10b:** `AnalyzeAsync` gained the `context` parameter
 shown above: `AnalyzeAsync(SanitizedTimeline timeline, IEnumerable<ReferenceIncident>? context, CancellationToken ct)`.
@@ -142,15 +142,17 @@ same as an empty one (see `dev_notes.md` item **Y**), even though the one
 real caller (`AttemptConfidentAnalysisAsync` above) never actually passes null.
 Context retrieval and the AI call are deliberately bundled into one private
 `AttemptConfidentAnalysisAsync` method in `ReconstructionService`, rather
-than two separate call-site steps, so that Feature 11's dual-mode gate can
+than two separate call-site steps, so that Feature 11's dual-mode gate could
 wrap this single call with its threshold check instead of having to gate
-two separate calls (see `dev_notes.md` item **X**). It's called
-unconditionally today — no gate exists yet — the same deliberate temporary
-state `AnalyzeAsync` alone was in before this feature. `AIResult` also
-gained a `ReferenceIncidents` field, echoing back whatever context was
-retrieved, populated only within this confident-mode attempt (both the
-success path and the `unavailable` failures reached from inside it) —
-never on humble-mode results, since humble mode (Feature 11) never calls
+two separate calls (see `dev_notes.md` item **X**). **As of Feature 11,**
+`ReconstructAsync` evaluates the gate immediately after sanitization and
+only calls `AttemptConfidentAnalysisAsync` when it passes — a thin-signal
+timeline gets a `humble`-mode `AIResult` constructed directly in .NET
+instead, without ever retrieving context or calling the AI service.
+`AIResult` also gained a `ReferenceIncidents` field, echoing back whatever
+context was retrieved, populated only within this confident-mode attempt
+(both the success path and the `unavailable` failures reached from inside
+it) — never on humble-mode results, since humble mode never calls
 `AttemptConfidentAnalysisAsync` and therefore never retrieves context in
 the first place. This wasn't in the original interface sketch above; it
 was added for debugging value — letting an engineer see which past-incident
@@ -564,11 +566,11 @@ caller can tell "not analyzed yet" from "analysis attempted and failed."
 ```
 
 ```json
-// Humble mode — signal too thin for a confident hypothesis (not yet producible — Feature 11)
+// Humble mode — signal too thin for a confident hypothesis
 "ai": {
   "mode": "humble",
-  "reason": "Signal quality below the confident-mode threshold: only 1 source, 8 events (minimum 15).",
-  "missingSignal": "No deployment event in window; fewer than the required 2 sources.",
+  "reason": "Signal quality below the confident-mode threshold: no deployment events (minimum 1), 8 events (minimum 15), only 1 source(s) (minimum 2).",
+  "missingSignal": "No deployment event in window; fewer than the required 15 events; fewer than the required 2 sources.",
   "mostAnomalousEvent": {
     "eventId": "evt-004",
     "timestamp": "2024-03-15T14:03:22Z",
@@ -577,6 +579,11 @@ caller can tell "not analyzed yet" from "analysis attempted and failed."
   }
 }
 ```
+
+`reason` and `missingSignal` both enumerate **every** confident-mode condition that
+failed — not just one — so the example above lists all three conditions that actually
+fail for its numbers (0 deployment events, 8 total events, 1 source), rather than a
+partial subset.
 
 ```json
 // Unavailable mode — invoked but failed
@@ -647,6 +654,12 @@ already planned there.
 
 ### Dual-mode runtime behaviour
 
+**Implemented — Feature 11.** `ReconstructionService.EvaluateConfidentModeGate`
+evaluates all four conditions below against the sanitized timeline immediately
+after sanitization, before `AttemptConfidentAnalysisAsync` (context retrieval +
+the LLM call) is ever reached. Thresholds are `IOptions<ConfidentModeGateSettings>`-configurable
+(config section `ConfidentModeGate`).
+
 | Mode | Trigger (all conditions required) | Behaviour |
 |------|----------------------------------|-----------|
 | **Confident** | 1+ deployment event; 15+ events; 2+ sources; within 30-min correlation window | Root cause hypothesis with explicit reasoning |
@@ -657,6 +670,23 @@ All thresholds are configurable via environment/config, and are evaluated in
 Humble mode is as important as confident mode — a system that always
 produces an answer regardless of signal quality creates false confidence at
 exactly the wrong moment.
+
+**Threshold definitions:**
+- **Correlation window** is the full event span of the timeline being
+  reconstructed — `latest event timestamp − earliest event timestamp` across
+  *all* events, not a rolling or pairwise window and not a filter on which
+  events count toward the other three thresholds. A span greater than the
+  configured `CorrelationWindowMinutes` fails this condition.
+- **Most anomalous event** (surfaced in humble mode via `mostAnomalousEvent`)
+  is the earliest event with `anomaly == true`; if none are anomaly-flagged,
+  the earliest event with `type == "error"`; if neither exists, the field is
+  omitted. `anomaly` is only reliably populated in seed/test data at MVP (see
+  CLAUDE.md), so the `error`-type fallback gives humble mode something to
+  point to for real, non-seed data too. Same-timestamp ties are broken by the
+  timeline's original event order (stable sort) — not otherwise specified.
+- When more than one condition fails, `reason` and `missingSignal` both
+  enumerate **every** failed condition, not just one — see the humble-mode
+  example above.
 
 ---
 
@@ -731,7 +761,7 @@ Goal: production-ready and genuinely useful.
 | 9 | `ISanitizationService` — full PII scrubbing | 1.5 |
 | 10 | LLM integration — Anthropic SDK (Claude Sonnet 5), `IIncidentAIService` | 2 |
 | 10b | `IIncidentContextRetriever` — static curated context corpus | 0.5 |
-| 11 | Dual-mode AI behaviour — configurable signal quality evaluation | 1.5 |
+| 11 | Dual-mode AI behaviour — configurable signal quality evaluation (implemented) | 1.5 |
 | 12 | API response schema — deterministic/AI field separation, `mode` field (3-state incl. `unavailable`); includes window-update invariant test for pull-sourced incidents | 1 |
 | 13 | API key authentication — `X-Api-Key` header | 0.5 |
 | — | Integration test harness scaffold (`IncidentTimeline.IntegrationTests` — docker-compose Mongo, base fixtures only; feature-level test cases are counted within each feature above, not here) | 0.5 |

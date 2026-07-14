@@ -1,10 +1,12 @@
 using System.Globalization;
 using IncidentTimeline.Core.Models;
+using IncidentTimeline.Reconstruction.Configuration;
 using IncidentTimeline.Reconstruction.Dtos;
 using IncidentTimeline.Reconstruction.Repositories;
 using IncidentTimeline.Sanitization.Models;
 using IncidentTimeline.Sanitization.Services;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using MongoDB.Bson;
 
 namespace IncidentTimeline.Reconstruction.Services;
@@ -15,6 +17,7 @@ public class ReconstructionService(
     ISanitizationService sanitizationService,
     IIncidentContextRetriever contextRetriever,
     IIncidentAIService aiService,
+    IOptions<ConfidentModeGateSettings> gateSettings,
     ILogger<ReconstructionService> logger) : IReconstructionService
 {
     public async Task<ReconstructResponse?> ReconstructAsync(
@@ -51,10 +54,16 @@ public class ReconstructionService(
 
         // Sanitize before any AI analysis — the type boundary ensures unsanitized data never reaches the LLM.
         var sanitized = sanitizationService.Sanitize(reconstructed);
-        // Unconditional confident-mode attempt on every reconstruct — Feature 11's dual-mode
-        // gate will later decide whether to call this at all. Never throws; failures surface
-        // as AIResult.Mode == Unavailable.
-        var aiResult = await AttemptConfidentAnalysisAsync(sanitized, cancellationToken);
+        // Dual-mode gate (Feature 11): evaluated entirely in .NET, before any LLM
+        // involvement. Only a gate-passing (confident-shaped) timeline reaches
+        // AttemptConfidentAnalysisAsync — and therefore context retrieval and the real
+        // Anthropic call — at all. A thin-signal timeline gets a humble-mode AIResult
+        // built directly here instead. AttemptConfidentAnalysisAsync itself never
+        // throws; failures on that path surface as AIResult.Mode == Unavailable.
+        var gate = EvaluateConfidentModeGate(sanitized, gateSettings.Value);
+        var aiResult = gate.Passed
+            ? await AttemptConfidentAnalysisAsync(sanitized, cancellationToken)
+            : BuildHumbleResult(sanitized, gate);
 
         var eventCount = events.Count;
         var anomalyCount = events.Count(e => e.Anomaly == true);
@@ -101,14 +110,12 @@ public class ReconstructionService(
         };
     }
 
-    // Feature 11's dual-mode gate will wrap this single call with a threshold check,
-    // branching to a directly-constructed humble-mode AIResult otherwise (see
-    // dev_notes.md item X). Context retrieval is bundled here rather than called
-    // separately beforehand so the gate short-circuits both together — a thin-signal
-    // incident that resolves to humble mode should never pay for context retrieval
-    // either (matters once Scaling Phase 1 swaps in a real vector-DB call). Called
-    // unconditionally today because no gate exists yet — same deliberate temporary
-    // state AnalyzeAsync alone was in before this feature.
+    // Wrapped by the dual-mode gate (Feature 11, ReconstructAsync above) — only called
+    // when EvaluateConfidentModeGate passes, so a thin-signal incident that resolves to
+    // humble mode never pays for context retrieval either (matters once Scaling Phase 1
+    // swaps in a real vector-DB call). Context retrieval is bundled with the AI call in
+    // this one private method specifically so the gate can wrap both together with a
+    // single check (see dev_notes.md item X).
     private async Task<AIResult> AttemptConfidentAnalysisAsync(
         SanitizedTimeline sanitized, CancellationToken cancellationToken)
     {
@@ -126,6 +133,88 @@ public class ReconstructionService(
             context = [];
         }
         return await aiService.AnalyzeAsync(sanitized, context, cancellationToken);
+    }
+
+    // Confident-mode thresholds (dev_notes.md's "Confident Mode Rules" table /
+    // design_document.md §9). Evaluated entirely from the already-sanitized timeline —
+    // the gate itself never involves the model. Any single failed condition routes to
+    // humble mode; MissingSignal/Reason on the resulting AIResult enumerate every
+    // failed condition, not just the first one.
+    private sealed record FailedCondition(string ReasonPhrase, string MissingSignalPhrase);
+
+    private sealed record GateEvaluation(bool Passed, List<FailedCondition> Failures);
+
+    private static GateEvaluation EvaluateConfidentModeGate(
+        SanitizedTimeline sanitized, ConfidentModeGateSettings settings)
+    {
+        var events = sanitized.Events;
+        var deploymentCount = events.Count(e => e.Source == "deployment");
+        var totalCount = events.Count;
+        var sourceDiversity = events.Select(e => e.Source).Distinct().Count();
+        // Correlation window = the full event span (latest - earliest timestamp) across
+        // all events, not a filter on which events count toward the other thresholds.
+        // An empty timeline always fails the count/deployment thresholds anyway, so 0.0
+        // here is a safe placeholder that avoids Min/Max throwing on an empty sequence.
+        var spanMinutes = events.Count == 0
+            ? 0.0
+            : (events.Max(e => e.Timestamp) - events.Min(e => e.Timestamp)).TotalMinutes;
+
+        var failures = new List<FailedCondition>();
+        if (deploymentCount < settings.MinDeploymentEvents)
+            failures.Add(new FailedCondition(
+                $"no deployment events (minimum {settings.MinDeploymentEvents})",
+                "No deployment event in window"));
+        if (totalCount < settings.MinEventCount)
+            failures.Add(new FailedCondition(
+                $"{totalCount} events (minimum {settings.MinEventCount})",
+                $"fewer than the required {settings.MinEventCount} events"));
+        if (sourceDiversity < settings.MinSourceDiversity)
+            failures.Add(new FailedCondition(
+                $"only {sourceDiversity} source(s) (minimum {settings.MinSourceDiversity})",
+                $"fewer than the required {settings.MinSourceDiversity} sources"));
+        if (spanMinutes > settings.CorrelationWindowMinutes)
+            failures.Add(new FailedCondition(
+                $"event span of {spanMinutes:F0} minutes (maximum {settings.CorrelationWindowMinutes})",
+                $"event span exceeds the {settings.CorrelationWindowMinutes}-minute correlation window"));
+
+        return new GateEvaluation(failures.Count == 0, failures);
+    }
+
+    // Constructed directly in .NET when the gate fails — never calls IIncidentAIService
+    // or IIncidentContextRetriever. ReferenceIncidents/Summary/RootCauseHypotheses/
+    // TruncatedEventCount are left unset: humble mode never retrieves context or
+    // produces a hypothesis, by design (dev_notes.md item X).
+    private static AIResult BuildHumbleResult(SanitizedTimeline sanitized, GateEvaluation gate)
+    {
+        var reasonBody = string.Join(", ", gate.Failures.Select(f => f.ReasonPhrase));
+        var missingSignal = gate.Failures.Select(f => f.MissingSignalPhrase).ToList();
+        missingSignal[0] = char.ToUpperInvariant(missingSignal[0][0]) + missingSignal[0][1..];
+
+        return new AIResult
+        {
+            Mode = AIMode.Humble,
+            Reason = $"Signal quality below the confident-mode threshold: {reasonBody}.",
+            MissingSignal = string.Join("; ", missingSignal) + ".",
+            MostAnomalousEvent = SelectMostAnomalousEvent(sanitized.Events)
+        };
+    }
+
+    // Prefers the earliest anomaly-flagged event; falls back to the earliest error-typed
+    // event when nothing is anomaly-flagged; null when neither exists. anomaly is only
+    // reliably set in seed/test data at MVP (see CLAUDE.md), so the error-type fallback
+    // gives humble mode something to point to even for non-seed data.
+    private static TriggerEventRef? SelectMostAnomalousEvent(List<TimelineEventEntry> events)
+    {
+        var chosen = events.Where(e => e.Anomaly == true).OrderBy(e => e.Timestamp).FirstOrDefault()
+                  ?? events.Where(e => e.Type == "error").OrderBy(e => e.Timestamp).FirstOrDefault();
+
+        return chosen is null ? null : new TriggerEventRef
+        {
+            EventId = chosen.Id,
+            Timestamp = chosen.Timestamp,
+            Service = chosen.Service,
+            Type = chosen.Type
+        };
     }
 
     public async Task<ReconstructResponse?> GetIncidentAsync(

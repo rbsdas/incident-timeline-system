@@ -1,10 +1,12 @@
 using IncidentTimeline.Core.Models;
+using IncidentTimeline.Reconstruction.Configuration;
 using IncidentTimeline.Reconstruction.Dtos;
 using IncidentTimeline.Reconstruction.Repositories;
 using IncidentTimeline.Reconstruction.Services;
 using IncidentTimeline.Sanitization.Models;
 using IncidentTimeline.Sanitization.Services;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Moq;
 
 namespace IncidentTimeline.Reconstruction.Tests;
@@ -43,10 +45,16 @@ public class ReconstructionServiceTests
             .Setup(a => a.AnalyzeAsync(It.IsAny<SanitizedTimeline>(), It.IsAny<IEnumerable<ReferenceIncident>>(), default))
             .ReturnsAsync(new AIResult { Mode = AIMode.Confident, Summary = "test summary" });
 
-        _sut = new ReconstructionService(
-            _eventRepo.Object, _incidentRepo.Object, _sanitization.Object, _contextRetriever.Object,
-            _aiService.Object, NullLogger<ReconstructionService>.Instance);
+        _sut = BuildSut();
     }
+
+    // Default gate settings unless a test needs to isolate one threshold or exercise
+    // custom values (see "Dual-mode gate" region below).
+    private ReconstructionService BuildSut(ConfidentModeGateSettings? gateSettings = null) =>
+        new(
+            _eventRepo.Object, _incidentRepo.Object, _sanitization.Object, _contextRetriever.Object,
+            _aiService.Object, Options.Create(gateSettings ?? new ConfidentModeGateSettings()),
+            NullLogger<ReconstructionService>.Instance);
 
     // ── ReconstructAsync ─────────────────────────────────────────────────────
 
@@ -320,7 +328,7 @@ public class ReconstructionServiceTests
             .ReturnsAsync(aiResult);
         _eventRepo
             .Setup(r => r.GetByWindowAsync(It.IsAny<DateTime>(), It.IsAny<DateTime>(), It.IsAny<IReadOnlyList<string>?>(), default))
-            .ReturnsAsync([]);
+            .ReturnsAsync(ConfidentEvents());
 
         var result = await _sut.ReconstructAsync(Request("14:00", "15:00"));
 
@@ -337,7 +345,7 @@ public class ReconstructionServiceTests
             .ReturnsAsync(unavailable);
         _eventRepo
             .Setup(r => r.GetByWindowAsync(It.IsAny<DateTime>(), It.IsAny<DateTime>(), It.IsAny<IReadOnlyList<string>?>(), default))
-            .ReturnsAsync([]);
+            .ReturnsAsync(ConfidentEvents());
 
         var result = await _sut.ReconstructAsync(Request("14:00", "15:00"));
 
@@ -361,7 +369,7 @@ public class ReconstructionServiceTests
             .ReturnsAsync(retrievedContext);
         _eventRepo
             .Setup(r => r.GetByWindowAsync(It.IsAny<DateTime>(), It.IsAny<DateTime>(), It.IsAny<IReadOnlyList<string>?>(), default))
-            .ReturnsAsync([]);
+            .ReturnsAsync(ConfidentEvents());
 
         await _sut.ReconstructAsync(Request("14:00", "15:00"));
 
@@ -383,7 +391,7 @@ public class ReconstructionServiceTests
             .ThrowsAsync(new InvalidOperationException("simulated retriever failure"));
         _eventRepo
             .Setup(r => r.GetByWindowAsync(It.IsAny<DateTime>(), It.IsAny<DateTime>(), It.IsAny<IReadOnlyList<string>?>(), default))
-            .ReturnsAsync([]);
+            .ReturnsAsync(ConfidentEvents());
 
         var result = await _sut.ReconstructAsync(Request("14:00", "15:00"));
 
@@ -392,6 +400,268 @@ public class ReconstructionServiceTests
             It.IsAny<SanitizedTimeline>(),
             It.Is<IEnumerable<ReferenceIncident>>(c => !c.Any()),
             default), Times.Once);
+    }
+
+    // ── Dual-mode gate ───────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task ReconstructAsync_GateAllThresholdsMet_CallsAiServiceAndContextRetriever()
+    {
+        _eventRepo
+            .Setup(r => r.GetByWindowAsync(It.IsAny<DateTime>(), It.IsAny<DateTime>(), It.IsAny<IReadOnlyList<string>?>(), default))
+            .ReturnsAsync(ConfidentEvents());
+
+        var result = await _sut.ReconstructAsync(Request("14:00", "15:00"));
+
+        Assert.Equal(AIMode.Confident, result.Ai?.Mode);
+        _aiService.Verify(a => a.AnalyzeAsync(It.IsAny<SanitizedTimeline>(), It.IsAny<IEnumerable<ReferenceIncident>>(), default), Times.Once);
+        _contextRetriever.Verify(c => c.GetRelevantContextAsync(It.IsAny<SanitizedTimeline>(), default), Times.Once);
+    }
+
+    [Fact]
+    public async Task ReconstructAsync_GateFailsDeploymentThreshold_ProducesHumbleAndSkipsAiAndContext()
+    {
+        // 15 events, 2 distinct sources, none of them "deployment" — isolates the
+        // deployment-count threshold while leaving event count and source diversity
+        // passing on their own.
+        var events = Enumerable.Range(0, 15)
+            .Select(i => Event(Utc(14, 0, i), source: i % 2 == 0 ? "logs" : "queue"))
+            .ToList();
+        _eventRepo
+            .Setup(r => r.GetByWindowAsync(It.IsAny<DateTime>(), It.IsAny<DateTime>(), It.IsAny<IReadOnlyList<string>?>(), default))
+            .ReturnsAsync(events);
+
+        var result = await _sut.ReconstructAsync(Request("14:00", "15:00"));
+
+        Assert.Equal(AIMode.Humble, result.Ai?.Mode);
+        // Sole failure is already-capitalized ("No deployment...") — the MissingSignal[0]
+        // capitalization transform is a no-op on this phrase specifically. See the
+        // event-count/source-diversity/correlation-window tests below for the branch
+        // where the transform actually flips a lowercase first letter.
+        Assert.Equal(
+            "Signal quality below the confident-mode threshold: no deployment events (minimum 1).",
+            result.Ai!.Reason);
+        Assert.Equal("No deployment event in window.", result.Ai!.MissingSignal);
+        _aiService.Verify(a => a.AnalyzeAsync(It.IsAny<SanitizedTimeline>(), It.IsAny<IEnumerable<ReferenceIncident>>(), default), Times.Never);
+        _contextRetriever.Verify(c => c.GetRelevantContextAsync(It.IsAny<SanitizedTimeline>(), default), Times.Never);
+    }
+
+    [Fact]
+    public async Task ReconstructAsync_GateFailsEventCountThreshold_ProducesHumble()
+    {
+        // 5 events (below the 15 minimum), 1 deployment + 4 logs, tight window —
+        // isolates the event-count threshold.
+        var events = Enumerable.Range(0, 5)
+            .Select(i => Event(Utc(14, 0, i), source: i == 0 ? "deployment" : "logs"))
+            .ToList();
+        _eventRepo
+            .Setup(r => r.GetByWindowAsync(It.IsAny<DateTime>(), It.IsAny<DateTime>(), It.IsAny<IReadOnlyList<string>?>(), default))
+            .ReturnsAsync(events);
+
+        var result = await _sut.ReconstructAsync(Request("14:00", "15:00"));
+
+        Assert.Equal(AIMode.Humble, result.Ai?.Mode);
+        Assert.Equal(
+            "Signal quality below the confident-mode threshold: 5 events (minimum 15).",
+            result.Ai!.Reason);
+        // Sole failure's MissingSignalPhrase starts lowercase ("fewer than...") — this
+        // proves the MissingSignal[0] capitalization transform actually flips the case,
+        // not just leaves an already-capitalized phrase alone.
+        Assert.Equal("Fewer than the required 15 events.", result.Ai!.MissingSignal);
+    }
+
+    [Fact]
+    public async Task ReconstructAsync_GateFailsSourceDiversityThreshold_ProducesHumble()
+    {
+        // 15 events, all "deployment" — deployment count and total count both pass,
+        // but only 1 distinct source — isolates the source-diversity threshold.
+        var events = Enumerable.Range(0, 15)
+            .Select(i => Event(Utc(14, 0, i), source: "deployment"))
+            .ToList();
+        _eventRepo
+            .Setup(r => r.GetByWindowAsync(It.IsAny<DateTime>(), It.IsAny<DateTime>(), It.IsAny<IReadOnlyList<string>?>(), default))
+            .ReturnsAsync(events);
+
+        var result = await _sut.ReconstructAsync(Request("14:00", "15:00"));
+
+        Assert.Equal(AIMode.Humble, result.Ai?.Mode);
+        Assert.Equal(
+            "Signal quality below the confident-mode threshold: only 1 source(s) (minimum 2).",
+            result.Ai!.Reason);
+        // Sole failure's MissingSignalPhrase starts lowercase — same capitalization-branch
+        // proof as the event-count test above, for a different failing condition.
+        Assert.Equal("Fewer than the required 2 sources.", result.Ai!.MissingSignal);
+    }
+
+    [Fact]
+    public async Task ReconstructAsync_GateFailsCorrelationWindowThreshold_ProducesHumble()
+    {
+        // 15 events, 1 deployment + rest logs (thresholds otherwise satisfied), but
+        // spread across 42 minutes — isolates the correlation-window threshold.
+        var events = Enumerable.Range(0, 15)
+            .Select(i => Event(Utc(14, 0, 0).AddMinutes(i * 3), source: i == 0 ? "deployment" : "logs"))
+            .ToList();
+        _eventRepo
+            .Setup(r => r.GetByWindowAsync(It.IsAny<DateTime>(), It.IsAny<DateTime>(), It.IsAny<IReadOnlyList<string>?>(), default))
+            .ReturnsAsync(events);
+
+        var result = await _sut.ReconstructAsync(Request("14:00", "15:00"));
+
+        Assert.Equal(AIMode.Humble, result.Ai?.Mode);
+        Assert.Equal(
+            "Signal quality below the confident-mode threshold: event span of 42 minutes (maximum 30).",
+            result.Ai!.Reason);
+        // Sole failure's MissingSignalPhrase starts lowercase — same capitalization-branch
+        // proof as the event-count test above, for a different failing condition.
+        Assert.Equal("Event span exceeds the 30-minute correlation window.", result.Ai!.MissingSignal);
+    }
+
+    [Fact]
+    public async Task ReconstructAsync_GateAllThresholdsFail_MissingSignalListsAllFailedConditions()
+    {
+        // 2 events, both "logs", 40 minutes apart — fails all four thresholds at once.
+        var events = new List<IncidentEvent>
+        {
+            Event(Utc(14, 0, 0), source: "logs"),
+            Event(Utc(14, 40, 0), source: "logs")
+        };
+        _eventRepo
+            .Setup(r => r.GetByWindowAsync(It.IsAny<DateTime>(), It.IsAny<DateTime>(), It.IsAny<IReadOnlyList<string>?>(), default))
+            .ReturnsAsync(events);
+
+        var result = await _sut.ReconstructAsync(Request("14:00", "15:00"));
+
+        Assert.Equal(AIMode.Humble, result.Ai?.Mode);
+        var missingSignal = result.Ai!.MissingSignal!;
+        Assert.Contains("deployment event", missingSignal);
+        Assert.Contains("required 15 events", missingSignal);
+        Assert.Contains("required 2 sources", missingSignal);
+        Assert.Contains("30-minute correlation window", missingSignal);
+        var reason = result.Ai!.Reason!;
+        Assert.Contains("no deployment events (minimum 1)", reason);
+        Assert.Contains("2 events (minimum 15)", reason);
+        Assert.Contains("only 1 source(s) (minimum 2)", reason);
+        Assert.Contains("event span of 40 minutes (maximum 30)", reason);
+    }
+
+    [Fact]
+    public async Task ReconstructAsync_HumbleMode_MostAnomalousEvent_PrefersEarliestAnomalyFlaggedEvent()
+    {
+        var events = new List<IncidentEvent>
+        {
+            Event(Utc(14, 0, 0), type: "error"),
+            Event(Utc(14, 5, 0), anomaly: true),
+            Event(Utc(14, 10, 0), anomaly: true)
+        };
+        _eventRepo
+            .Setup(r => r.GetByWindowAsync(It.IsAny<DateTime>(), It.IsAny<DateTime>(), It.IsAny<IReadOnlyList<string>?>(), default))
+            .ReturnsAsync(events);
+
+        var result = await _sut.ReconstructAsync(Request("14:00", "15:00"));
+
+        Assert.Equal(AIMode.Humble, result.Ai?.Mode);
+        Assert.Equal(Utc(14, 5, 0), result.Ai!.MostAnomalousEvent!.Timestamp);
+    }
+
+    [Fact]
+    public async Task ReconstructAsync_HumbleMode_MostAnomalousEvent_FallsBackToEarliestErrorType_WhenNoAnomalyFlagged()
+    {
+        var events = new List<IncidentEvent>
+        {
+            Event(Utc(14, 0, 0), type: "info"),
+            Event(Utc(14, 5, 0), type: "error"),
+            Event(Utc(14, 10, 0), type: "error")
+        };
+        _eventRepo
+            .Setup(r => r.GetByWindowAsync(It.IsAny<DateTime>(), It.IsAny<DateTime>(), It.IsAny<IReadOnlyList<string>?>(), default))
+            .ReturnsAsync(events);
+
+        var result = await _sut.ReconstructAsync(Request("14:00", "15:00"));
+
+        Assert.Equal(AIMode.Humble, result.Ai?.Mode);
+        Assert.Equal(Utc(14, 5, 0), result.Ai!.MostAnomalousEvent!.Timestamp);
+    }
+
+    [Fact]
+    public async Task ReconstructAsync_HumbleMode_MostAnomalousEvent_NullWhenNeitherAnomalyNorErrorPresent()
+    {
+        var events = new List<IncidentEvent> { Event(Utc(14, 0, 0), type: "info") };
+        _eventRepo
+            .Setup(r => r.GetByWindowAsync(It.IsAny<DateTime>(), It.IsAny<DateTime>(), It.IsAny<IReadOnlyList<string>?>(), default))
+            .ReturnsAsync(events);
+
+        var result = await _sut.ReconstructAsync(Request("14:00", "15:00"));
+
+        Assert.Equal(AIMode.Humble, result.Ai?.Mode);
+        Assert.Null(result.Ai!.MostAnomalousEvent);
+    }
+
+    [Fact]
+    public async Task ReconstructAsync_HumbleMode_ReferenceIncidentsStaysNull()
+    {
+        // The default _contextRetriever setup would return [] anyway; this confirms via
+        // the result shape (not just a Times.Never verify) that humble mode never
+        // retrieves or echoes context.
+        _eventRepo
+            .Setup(r => r.GetByWindowAsync(It.IsAny<DateTime>(), It.IsAny<DateTime>(), It.IsAny<IReadOnlyList<string>?>(), default))
+            .ReturnsAsync([Event(Utc(14, 0, 0))]);
+
+        var result = await _sut.ReconstructAsync(Request("14:00", "15:00"));
+
+        Assert.Equal(AIMode.Humble, result.Ai?.Mode);
+        Assert.Null(result.Ai!.ReferenceIncidents);
+    }
+
+    [Fact]
+    public async Task ReconstructAsync_HumbleMode_ConfidentOnlyFieldsStayNull()
+    {
+        _eventRepo
+            .Setup(r => r.GetByWindowAsync(It.IsAny<DateTime>(), It.IsAny<DateTime>(), It.IsAny<IReadOnlyList<string>?>(), default))
+            .ReturnsAsync([Event(Utc(14, 0, 0))]);
+
+        var result = await _sut.ReconstructAsync(Request("14:00", "15:00"));
+
+        Assert.Equal(AIMode.Humble, result.Ai?.Mode);
+        Assert.Null(result.Ai!.Summary);
+        Assert.Null(result.Ai!.RootCauseHypotheses);
+        Assert.Null(result.Ai!.TruncatedEventCount);
+    }
+
+    [Fact]
+    public async Task ReconstructAsync_HumbleMode_StillPersistsIncidentAndReturnsResponse()
+    {
+        _eventRepo
+            .Setup(r => r.GetByWindowAsync(It.IsAny<DateTime>(), It.IsAny<DateTime>(), It.IsAny<IReadOnlyList<string>?>(), default))
+            .ReturnsAsync([Event(Utc(14, 0, 0))]);
+
+        var result = await _sut.ReconstructAsync(Request("14:00", "15:00"));
+
+        Assert.NotNull(result);
+        Assert.Equal(AIMode.Humble, result.Ai?.Mode);
+        _incidentRepo.Verify(r => r.UpsertAsync(
+            It.Is<Incident>(i => i.Ai!.Mode == AIMode.Humble), default), Times.Once);
+    }
+
+    [Fact]
+    public async Task ReconstructAsync_GateEvaluatesConfiguredThresholds_NotHardcodedDefaults()
+    {
+        // 3 plain "logs" events would fail the default MinEventCount=15/MinDeploymentEvents=1/
+        // MinSourceDiversity=2 thresholds, but passes here because the gate is configured
+        // with lower custom thresholds — proves settings actually come from IOptions<T>.
+        var sut = BuildSut(new ConfidentModeGateSettings
+        {
+            MinDeploymentEvents = 0,
+            MinEventCount = 3,
+            MinSourceDiversity = 1,
+            CorrelationWindowMinutes = 999
+        });
+        _eventRepo
+            .Setup(r => r.GetByWindowAsync(It.IsAny<DateTime>(), It.IsAny<DateTime>(), It.IsAny<IReadOnlyList<string>?>(), default))
+            .ReturnsAsync([Event(Utc(14, 0, 0)), Event(Utc(14, 0, 1)), Event(Utc(14, 0, 2))]);
+
+        var result = await sut.ReconstructAsync(Request("14:00", "15:00"));
+
+        Assert.Equal(AIMode.Confident, result.Ai?.Mode);
     }
 
     // ── GetIncidentAsync ──────────────────────────────────────────────────────
@@ -568,16 +838,25 @@ public class ReconstructionServiceTests
         DateTime timestamp,
         string service = "payment-api",
         string type = "info",
-        bool? anomaly = null) => new()
+        bool? anomaly = null,
+        string source = "logs") => new()
     {
         Timestamp = timestamp,
-        Source = "logs",
+        Source = source,
         Service = service,
         Type = type,
         Message = "test event",
         IngestedAt = DateTime.UtcNow,
         Anomaly = anomaly
     };
+
+    // A batch that trivially clears all four default confident-mode thresholds: 1
+    // deployment event + the rest logs (>=2 sources), >=15 events total, all within
+    // seconds of each other (well under the 30-minute correlation window).
+    private static List<IncidentEvent> ConfidentEvents(int count = 15) =>
+        Enumerable.Range(0, count)
+            .Select(i => Event(Utc(14, 0, i), source: i == 0 ? "deployment" : "logs"))
+            .ToList();
 
     private static ReconstructRequest Request(
         string fromTime,
