@@ -21,7 +21,11 @@
   output in any real environment: confirm the model actually cites `eventId`s matching what's
   shown in the prompt (a new cross-validation added in this session rejects responses that don't
   — see `AnthropicIncidentAIService.AnalyzeAsync`), and that the JSON schema validates end-to-end
-  against real model output.
+  against real model output. **Amended by Feature 10b:** the prompt now also includes a "Similar
+  past incidents" section when context is retrieved — real-API verification must also confirm the
+  model treats these as supplementary background rather than parroting a matched corpus summary
+  back as its own finding (the system prompt instructs this, but it's untested against the real
+  API like everything else in this item).
 - [ ] **AB** — Concurrent/overlapping `ReconstructAsync` calls share a single DI-singleton
   `AnthropicClient` instance; thread-safety is assumed (SDK presumed safe for concurrent use,
   similar to `HttpClient`) but not tested. Verify or add a concurrency test before this sees
@@ -153,6 +157,58 @@
   `ReconstructionService` call site with the gate from `design_document.md` §9 ("Dual-mode
   runtime behaviour"), calling `AnalyzeAsync` only when the confident-mode thresholds are met and
   constructing a `humble`-mode `AIResult` directly in .NET otherwise.
+
+  **Amended by Feature 10b:** `ReconstructionService` now bundles context retrieval
+  (`IIncidentContextRetriever.GetRelevantContextAsync`) and `AnalyzeAsync` into a single private
+  `AttemptConfidentAnalysisAsync` method, called unconditionally today for the same reason
+  `AnalyzeAsync` alone was unconditional before. Feature 11's gate must wrap this single method
+  call, not `AnalyzeAsync` alone — this ensures a thin-signal incident that resolves to humble
+  mode never pays for context retrieval either (relevant once Scaling Phase 1 swaps in
+  `VectorIncidentContextRetriever`, a real vector-DB call). Humble-mode `AIResult`s constructed
+  directly in .NET must leave `ReferenceIncidents` unset/null — humble mode never retrieves
+  context, by design (see the Locked Decisions "Reference-incident context scope" row).
+
+- [x] **Y** — `AnthropicIncidentAIService.AnalyzeAsync`'s "never throws" guarantee had an
+  unguarded gap introduced by Feature 10b: the `context` parameter was dereferenced
+  (`context.ToList()`) before the `try` block, so a caller passing `context: null` would throw
+  `ArgumentNullException` straight out of `AnalyzeAsync`, uncaught. Currently unreachable —
+  `ReconstructionService.AttemptConfidentAnalysisAsync` is the only caller and always passes a
+  real (possibly empty, never null) list — but the guarantee as documented was false in the
+  general case. Found during Feature 10b closeout review, before merge. → resolved:
+  `context?.ToList() ?? []` treats a null argument the same as an empty one — no exception, no
+  behavior change for the one real caller. **Follow-up from code review:** the parameter was
+  declared non-nullable (`IEnumerable<ReferenceIncident> context`) while the implementation
+  defended against null anyway — an annotation/behavior mismatch. Resolved by declaring the
+  parameter `IEnumerable<ReferenceIncident>? context` on both `IIncidentAIService` and
+  `AnthropicIncidentAIService`, so the signature honestly reflects what the never-throws
+  guarantee actually covers instead of claiming non-null while defending against null.
+- [x] **Z** — `IIncidentContextRetriever`'s documented "never throws" contract (see
+  `CLAUDE.md`/`design_document.md`) was not defended by the call site —
+  `ReconstructionService.AttemptConfidentAnalysisAsync` had no try/catch around
+  `contextRetriever.GetRelevantContextAsync(...)`. Inert at MVP (`StaticIncidentContextRetriever`
+  has no I/O, genuinely cannot throw), but the contract exists specifically so the Scaling Phase 1
+  `VectorIncidentContextRetriever` (a real Qdrant network call) can't turn a nice-to-have
+  enrichment into a failed reconstruct call. Found during the same closeout review. → resolved:
+  `AttemptConfidentAnalysisAsync` now wraps the retrieval call in a try/catch (mirroring
+  `AnthropicIncidentAIService.AnalyzeAsync`'s own caller-cancellation-aware pattern — excludes
+  `OperationCanceledException` so caller-initiated cancellation still propagates), logs a warning,
+  and degrades to empty context rather than failing the reconstruct call.
+
+  **Known gap for Scaling Phase 1, flagged in code review (not yet a bug — inert until
+  `VectorIncidentContextRetriever` exists):** the catch filter is `ex is not
+  OperationCanceledException`, which excludes *every* `OperationCanceledException` regardless of
+  source. `AnthropicIncidentAIService.AnalyzeAsync` faces the identical problem one call away and
+  solves it with `when (!cancellationToken.IsCancellationRequested)` — that distinguishes "our own
+  internal timeout fired" (should be caught and degraded) from "the caller's token was cancelled"
+  (should propagate). `AttemptConfidentAnalysisAsync`'s catch doesn't make that distinction. Today
+  this is inert — `StaticIncidentContextRetriever` has no I/O and cannot throw at all, let alone
+  time out. But `VectorIncidentContextRetriever` (a real Qdrant network call) will likely have its
+  own internal timeout, and when it does, an `OperationCanceledException` from that internal
+  timeout would bubble straight out of `AttemptConfidentAnalysisAsync` uncaught — turning exactly
+  the "nice-to-have enrichment must not fail reconstruct" case this whole try/catch exists for into
+  an unhandled exception. Whoever builds `VectorIncidentContextRetriever` should apply the same
+  `cancellationToken.IsCancellationRequested` guard used in `AnthropicIncidentAIService.AnalyzeAsync`
+  to this catch clause at the same time.
 
 ### 🟢 Resolve before Scaling Phase 1
 - [ ] **K** — Define empty window response (200 + empty timeline, incident record still created).
@@ -417,6 +473,7 @@ narrowing scope without a record of what was considered.
 | Reconstruct window field names | `window.start`/`window.end` (not `from`/`to`) | Fixed 2026-07-08 — `ReconstructWindowDto` previously serialized as `from`/`to` with no `JsonPropertyName`, contradicting the documented API contract for both push and pull endpoints. No known external consumers at this stage. |
 | Reconstruct incidentId-not-found → 404 | Both `POST /incidents/reconstruct` and `/reconstruct/pull` return 404 when a supplied `incidentId` doesn't match an existing incident; never silently mint a record under the caller-supplied ID | Restored 2026-07-08 — an earlier pass in the same PR had removed the 404 (docs edited to match "always upserts" behavior instead of fixing it) without a recorded rationale. A second review flagged that as a real correctness gap, not just a doc nit — a caller-chosen ID string shouldn't be able to create a phantom incident record. `ReconstructionService.ReconstructAsync` now checks existence via `IIncidentRepository.GetByIncidentIdAsync` up front and returns `null` (mapped to 404 in `IncidentsController`) before doing any window/event work, consistent with how `GetIncidentAsync` already signals "not found." |
 | Incident context retrieval (MVP) | `IIncidentContextRetriever` — static curated corpus, no vector DB | Architecture seam for RAG without Qdrant/embedding infra at MVP; swaps to vector search at Scaling Phase 1 with no call-site changes |
+| Reference-incident context scope | Retrieved and echoed on `AIResult` only within the confident-mode analysis attempt (both success and the resulting `unavailable` failure) — never for humble-mode results | Avoids paying for context retrieval (free at MVP, a real Qdrant call at Scaling Phase 1) on thin-signal incidents that resolve to humble mode anyway; keeps humble mode's "never guess" behavior free of unrigorous precedent-based hints |
 | LLM call location | .NET (not Python microservice) | YAGNI — extract to Python at Scaling Phase 2 |
 | Anthropic API key config | Never in `appsettings.json` — `dotnet user-secrets` (Development) / `Anthropic__ApiKey` env var (other environments) | Deliberate deviation from this repo's usual plaintext-`appsettings.json` config norm (fine for the local Mongo connection string; not fine for a real, billable external secret). See `CLAUDE.md`'s Locked Decisions table. |
 | Timeline storage | Never embedded in incident document | Assembled at query time from events collection — avoids 16MB limit |
@@ -493,7 +550,7 @@ All conditions must be met for confident mode. Any failure → humble mode.
 | Stage | Focus | Duration |
 |-------|-------|----------|
 | POC | Ingest → normalize → reconstruct → REST API. 2 sources. No AI, no auth. | 2 weeks |
-| MVP | Pull connector (MongoDB, architecture-proof demo via a separate hand-seeded instance), AI layer (Sonnet 5, static context retriever), dual-mode, sanitization, API key auth. File connector and queue source deferred post-MVP. | 2 weeks |
+| MVP | Pull connector (MongoDB, architecture-proof demo via a separate hand-seeded instance), AI layer (Sonnet 5, static context retriever — implemented, Feature 10b), dual-mode, sanitization, API key auth. File connector and queue source deferred post-MVP. | 2 weeks |
 | Post-MVP (immediately following) | File/directory connector + real mapping-profile layer, then RAG (Qdrant/embeddings swapped into the existing `IIncidentContextRetriever` seam) — prioritized ahead of rule-based anomaly detection and the React dashboard as the more differentiating capability. | TBD |
 | Scaling 1 | Remaining items: rule-based anomaly detection, React dashboard | 2 weeks |
 | Scaling 2+ | Python microservice extraction, fine-tuned model, Azure deployment | TBD |

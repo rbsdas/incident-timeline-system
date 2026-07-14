@@ -186,7 +186,14 @@ Reconstruction and persistence are one atomic operation.
         }
       }
     ],
-    "truncatedEventCount": null
+    "truncatedEventCount": null,
+    "referenceIncidents": [
+      {
+        "incidentId": "INC-1001",
+        "summary": "A payment-api deployment introduced a connection pool misconfiguration, causing a queue depth spike and cascading errors in order-processor; recovered within 12 minutes of rollback.",
+        "similarity": 0.8
+      }
+    ]
   }
 }
 ```
@@ -206,7 +213,7 @@ Reconstruction and persistence are one atomic operation.
 | `createdAt` | string (UTC) | Timestamp of first reconstruction |
 | `updatedAt` | string (UTC) | Timestamp of most recent reconstruction |
 | `timeline` | array | Chronologically ordered event summaries assembled at request time from the events collection — never stored on the incident document. See timeline entry fields below. |
-| `ai` | object\|null | `null` when the AI layer was never invoked for this incident (records predating Feature 10, or the dual-mode gate skipping the call — see Feature 11 in `dev_notes.md`). Otherwise an object with `mode: confident\|humble\|unavailable` — see AI fields below. As of Feature 10, every newly-reconstructed incident gets a real (non-null) `ai` value: `confident` on a successful analysis, `unavailable` if the AI call itself failed. `humble` mode is not yet produced (Feature 11's dual-mode gate). |
+| `ai` | object\|null | `null` when the AI layer was never invoked for this incident (records predating Feature 10, or the dual-mode gate skipping the call — see Feature 11 in `dev_notes.md`). Otherwise an object with `mode: confident\|humble\|unavailable` — see AI fields below. As of Feature 10, every newly-reconstructed incident gets a real (non-null) `ai` value: `confident` on a successful analysis, `unavailable` if the AI call itself failed. `humble` mode is not yet produced (Feature 11's dual-mode gate). As of Feature 10b, `confident` and `unavailable` also carry an optional `referenceIncidents` array — see AI fields below. |
 
 #### Timeline entry fields
 
@@ -239,7 +246,14 @@ Reconstruction and persistence are one atomic operation.
       }
     }
   ],
-  "truncatedEventCount": null
+  "truncatedEventCount": null,
+  "referenceIncidents": [
+    {
+      "incidentId": "INC-1001",
+      "summary": "A payment-api deployment introduced a connection pool misconfiguration, causing a queue depth spike and cascading errors in order-processor; recovered within 12 minutes of rollback.",
+      "similarity": 0.8
+    }
+  ]
 }
 ```
 
@@ -262,7 +276,14 @@ Reconstruction and persistence are one atomic operation.
 // Unavailable mode — invoked but failed (e.g. AI provider timeout, auth error, rate limit)
 "ai": {
   "mode": "unavailable",
-  "reason": "AI provider rate limit exceeded."
+  "reason": "AI provider rate limit exceeded.",
+  "referenceIncidents": [
+    {
+      "incidentId": "INC-1001",
+      "summary": "A payment-api deployment introduced a connection pool misconfiguration, causing a queue depth spike and cascading errors in order-processor; recovered within 12 minutes of rollback.",
+      "similarity": 0.8
+    }
+  ]
 }
 ```
 
@@ -274,6 +295,16 @@ response body, or request ID. Full exception detail is logged server-side only.
 `GET /incidents/{id}/events` instead of re-matching by timestamp+service+type. `truncatedEventCount`
 (confident mode only) is set when the timeline exceeded the configured `maxEventsForAnalysis` cap and
 was truncated before being sent to the model — `null`/omitted when no truncation occurred.
+
+`referenceIncidents` (`incidentId`, `summary`, `similarity` — Feature 10b) lists the past incidents
+retrieved from `IIncidentContextRetriever` and fed into the LLM prompt alongside the timeline, echoed
+back for debugging visibility into what informed (or, in `unavailable` mode, what was fed into a
+failed attempt at) a given result. `null`/omitted when no reference incidents matched. Present on
+`confident` and `unavailable` only — **never on `humble` mode**, since humble-mode results are
+constructed directly without ever calling the AI service or retrieving context in the first place.
+At MVP, `incidentId` is a synthetic label from the static curated corpus (e.g. `"INC-1001"`) — **not**
+a real, queryable incident: `GET /incidents/INC-1001` returns 404. This becomes a real, deep-linkable
+ID at Scaling Phase 1 once past incidents are actually written into Qdrant (Feature 15).
 
 #### Error responses
 

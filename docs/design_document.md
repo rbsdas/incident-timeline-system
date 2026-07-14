@@ -114,23 +114,47 @@ Operates on typed objects: `ReconstructedTimeline` in, `SanitizedTimeline` out.
 The type distinction makes it impossible to accidentally pass an unsanitized
 timeline to the LLM — the compiler enforces the sanitization step.
 
-Call sequence at MVP (once Feature 10b lands):
+Call sequence at MVP (as of Feature 10b):
 ```
 ReconstructedTimeline timeline  = _reconstructionService.Reconstruct(window);
 SanitizedTimeline sanitized     = _sanitizationService.Sanitize(timeline);
-IEnumerable<ReferenceIncident> context =
-    await _contextRetriever.GetRelevantContextAsync(sanitized, ct);
-AIResult ai                     = await _aiService.AnalyzeAsync(sanitized, context, ct);
+AIResult ai                     = await AttemptConfidentAnalysisAsync(sanitized, ct);
+
+// AttemptConfidentAnalysisAsync bundles context retrieval + the AI call into one unit:
+private async Task<AIResult> AttemptConfidentAnalysisAsync(SanitizedTimeline sanitized, CancellationToken ct)
+{
+    IEnumerable<ReferenceIncident> context = await _contextRetriever.GetRelevantContextAsync(sanitized, ct);
+    return await _aiService.AnalyzeAsync(sanitized, context, ct);
+}
 ```
 
 **As shipped in Feature 10** (this interface's first real implementation):
 `AnalyzeAsync(SanitizedTimeline timeline, CancellationToken ct)` — no
-`context` parameter yet, since `IIncidentContextRetriever` (Feature 10b) is
-a separate, not-yet-built feature. The `context` parameter above is the
-target MVP shape once 10b lands; it is not a signature Feature 10 needs to
-guess at or stub out early. Feature 10 also only ever returns `confident` or
-`unavailable` mode — the dual-mode gate that would produce `humble` mode is
-Feature 11.
+`context` parameter, since `IIncidentContextRetriever` (Feature 10b) was a
+separate, not-yet-built feature at that point. Feature 10 also only ever
+returns `confident` or `unavailable` mode — the dual-mode gate that would
+produce `humble` mode is Feature 11.
+
+**As shipped in Feature 10b:** `AnalyzeAsync` gained the `context` parameter
+shown above: `AnalyzeAsync(SanitizedTimeline timeline, IEnumerable<ReferenceIncident>? context, CancellationToken ct)`.
+`context` is nullable — the never-throws guarantee covers a null argument the
+same as an empty one (see `dev_notes.md` item **Y**), even though the one
+real caller (`AttemptConfidentAnalysisAsync` above) never actually passes null.
+Context retrieval and the AI call are deliberately bundled into one private
+`AttemptConfidentAnalysisAsync` method in `ReconstructionService`, rather
+than two separate call-site steps, so that Feature 11's dual-mode gate can
+wrap this single call with its threshold check instead of having to gate
+two separate calls (see `dev_notes.md` item **X**). It's called
+unconditionally today — no gate exists yet — the same deliberate temporary
+state `AnalyzeAsync` alone was in before this feature. `AIResult` also
+gained a `ReferenceIncidents` field, echoing back whatever context was
+retrieved, populated only within this confident-mode attempt (both the
+success path and the `unavailable` failures reached from inside it) —
+never on humble-mode results, since humble mode (Feature 11) never calls
+`AttemptConfidentAnalysisAsync` and therefore never retrieves context in
+the first place. This wasn't in the original interface sketch above; it
+was added for debugging value — letting an engineer see which past-incident
+matches were fed into a given hypothesis, or into a failed attempt.
 
 At POC: passive stub — logs what it would strip, no real scrubbing. Registered
 via DI so the interface and call site are real from day one. At MVP: replaced
@@ -171,6 +195,23 @@ the call site above never changes. The `ReferenceIncident` DTO
 look like a real matched-incident result, so the Phase 1 swap doesn't also
 force a DTO redesign. Getting incidents *into* Qdrant is separate, new
 write-path work (Feature 15) — not implied by this interface swap.
+
+**As shipped in Feature 10b:** `StaticIncidentContextRetriever` — the
+6-entry corpus (the seed scenario plus 5 other plausible postmortem-style
+scenarios spanning several service names and event types) lives embedded
+in code as a `private static readonly` array, matching how
+`AnthropicIncidentAIService` already embeds its system prompt and JSON
+schema as C# constants — no file-loading path, no loader tests. Matching
+score is `(serviceOverlap + typeOverlap) / (entry.Services.Length + entry.EventTypes.Length)`,
+filtered to `score > 0`, ordered descending, capped at
+`StaticContextRetrieverSettings.MaxResults` (`IOptions`-configurable,
+default 3 — matching every other comparable cap in this codebase, e.g.
+`AnthropicSettings.MaxEventsForAnalysis`). The interface itself is
+documented as never-throws: this implementation has no I/O so it can't
+throw today, but the contract is locked in now so the Scaling Phase 1
+`VectorIncidentContextRetriever` (a real network call) degrades to an
+empty result on failure instead of turning a nice-to-have enrichment into
+a failed reconstruct call.
 
 ---
 

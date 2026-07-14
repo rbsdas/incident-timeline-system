@@ -75,7 +75,7 @@ public class AnthropicIncidentAIServiceTests
         var sut = CreateSut(client);
         var timeline = Timeline(Event(new DateTime(2024, 3, 15, 14, 3, 0, DateTimeKind.Utc), id: "evt-001"));
 
-        var result = await sut.AnalyzeAsync(timeline);
+        var result = await sut.AnalyzeAsync(timeline, []);
 
         Assert.Equal(AIMode.Confident, result.Mode);
         Assert.Equal("A deployment triggered cascading errors.", result.Summary);
@@ -101,7 +101,7 @@ public class AnthropicIncidentAIServiceTests
         var sut = CreateSut(client);
         var timeline = Timeline(Event(new DateTime(2024, 3, 15, 14, 3, 0, DateTimeKind.Utc)));
 
-        var result = await sut.AnalyzeAsync(timeline);
+        var result = await sut.AnalyzeAsync(timeline, []);
 
         Assert.Equal(AIMode.Unavailable, result.Mode);
         Assert.Equal("AI provider returned an unexpectedly-shaped response.", result.Reason);
@@ -120,7 +120,7 @@ public class AnthropicIncidentAIServiceTests
         var sut = CreateSut(client);
         var timeline = Timeline(Event(new DateTime(2024, 3, 15, 14, 3, 0, DateTimeKind.Utc)));
 
-        var result = await sut.AnalyzeAsync(timeline);
+        var result = await sut.AnalyzeAsync(timeline, []);
 
         Assert.Equal(AIMode.Unavailable, result.Mode);
         Assert.Equal("AI provider request failed unexpectedly.", result.Reason);
@@ -145,7 +145,7 @@ public class AnthropicIncidentAIServiceTests
         var sut = CreateSut(client);
         var timeline = Timeline(Event(new DateTime(2024, 3, 15, 14, 3, 0, DateTimeKind.Utc)));
 
-        await Assert.ThrowsAsync<OperationCanceledException>(() => sut.AnalyzeAsync(timeline, cts.Token));
+        await Assert.ThrowsAsync<OperationCanceledException>(() => sut.AnalyzeAsync(timeline, [], cts.Token));
     }
 
     [Theory]
@@ -164,7 +164,7 @@ public class AnthropicIncidentAIServiceTests
         var sut = CreateSut(client);
         var timeline = Timeline(Event(new DateTime(2024, 3, 15, 14, 3, 0, DateTimeKind.Utc)));
 
-        var result = await sut.AnalyzeAsync(timeline);
+        var result = await sut.AnalyzeAsync(timeline, []);
 
         Assert.Equal(AIMode.Unavailable, result.Mode);
         Assert.Equal(expectedReason, result.Reason);
@@ -184,7 +184,7 @@ public class AnthropicIncidentAIServiceTests
         // ValidConfidentJson cites "evt-001" — the timeline event below has a different id.
         var timeline = Timeline(Event(new DateTime(2024, 3, 15, 14, 3, 0, DateTimeKind.Utc), id: "evt-999"));
 
-        var result = await sut.AnalyzeAsync(timeline);
+        var result = await sut.AnalyzeAsync(timeline, []);
 
         Assert.Equal(AIMode.Unavailable, result.Mode);
         Assert.Equal("AI response referenced an event not present in the source timeline.", result.Reason);
@@ -209,7 +209,7 @@ public class AnthropicIncidentAIServiceTests
         var sut = CreateSut(client);
         var timeline = Timeline(Event(new DateTime(2024, 3, 15, 14, 3, 0, DateTimeKind.Utc)));
 
-        var result = await sut.AnalyzeAsync(timeline);
+        var result = await sut.AnalyzeAsync(timeline, []);
 
         Assert.Equal(AIMode.Confident, result.Mode);
         Assert.NotNull(result.RootCauseHypotheses);
@@ -236,7 +236,7 @@ public class AnthropicIncidentAIServiceTests
             Event(baseTime.AddMinutes(3)),
             Event(baseTime.AddMinutes(4)));
 
-        var result = await sut.AnalyzeAsync(timeline);
+        var result = await sut.AnalyzeAsync(timeline, []);
 
         Assert.Equal(AIMode.Confident, result.Mode);
         Assert.Equal(3, result.TruncatedEventCount);
@@ -266,7 +266,7 @@ public class AnthropicIncidentAIServiceTests
             Event(baseTime.AddMinutes(1), id: "evt-normal-2"),
             Event(baseTime.AddMinutes(2), anomaly: true, id: "evt-anomaly"));
 
-        var result = await sut.AnalyzeAsync(timeline);
+        var result = await sut.AnalyzeAsync(timeline, []);
 
         Assert.Equal(AIMode.Confident, result.Mode);
         Assert.Equal(1, result.TruncatedEventCount);
@@ -294,7 +294,7 @@ public class AnthropicIncidentAIServiceTests
             id: "evt-001",
             detail: "NullReferenceException at PaymentProcessor.Charge"));
 
-        await sut.AnalyzeAsync(timeline);
+        await sut.AnalyzeAsync(timeline, []);
 
         Assert.NotNull(capturedPrompt);
         Assert.Contains("detail=\"NullReferenceException at PaymentProcessor.Charge\"", capturedPrompt);
@@ -315,7 +315,7 @@ public class AnthropicIncidentAIServiceTests
         var sut = CreateSut(client);
         var timeline = Timeline(Event(new DateTime(2024, 3, 15, 14, 3, 0, DateTimeKind.Utc), id: "evt-001"));
 
-        await sut.AnalyzeAsync(timeline);
+        await sut.AnalyzeAsync(timeline, []);
 
         Assert.NotNull(capturedPrompt);
         Assert.DoesNotContain("detail=", capturedPrompt);
@@ -341,7 +341,7 @@ public class AnthropicIncidentAIServiceTests
             id: "evt-001",
             detail: fullDetail));
 
-        await sut.AnalyzeAsync(timeline);
+        await sut.AnalyzeAsync(timeline, []);
 
         Assert.NotNull(capturedPrompt);
         Assert.Contains("detail=\"0123456789…[truncated]\"", capturedPrompt);
@@ -358,5 +358,147 @@ public class AnthropicIncidentAIServiceTests
 
         Assert.Contains("\"mode\":\"confident\"", json);
         Assert.DoesNotContain("\"mode\":0", json);
+    }
+
+    [Fact]
+    public async Task AnalyzeAsync_NonEmptyContext_IncludesReferenceIncidentsInPrompt()
+    {
+        var client = new Mock<IAnthropicMessagesClient>();
+        string? capturedPrompt = null;
+        client
+            .Setup(c => c.CreateStructuredJsonAsync(
+                It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
+                It.IsAny<string>(), It.IsAny<int>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
+            .Callback<string, string, string, string, int, TimeSpan, CancellationToken>((_, userPrompt, _, _, _, _, _) => capturedPrompt = userPrompt)
+            .ReturnsAsync(ValidConfidentJson);
+
+        var sut = CreateSut(client);
+        var timeline = Timeline(Event(new DateTime(2024, 3, 15, 14, 3, 0, DateTimeKind.Utc), id: "evt-001"));
+        var context = new[] { new ReferenceIncident { IncidentId = "INC-1001", Summary = "A similar deployment-triggered cascade." } };
+
+        await sut.AnalyzeAsync(timeline, context);
+
+        Assert.NotNull(capturedPrompt);
+        Assert.Contains("Similar past incidents", capturedPrompt);
+        Assert.Contains("INC-1001: A similar deployment-triggered cascade.", capturedPrompt);
+    }
+
+    [Fact]
+    public async Task AnalyzeAsync_EmptyContext_OmitsReferenceIncidentsSectionFromPrompt()
+    {
+        var client = new Mock<IAnthropicMessagesClient>();
+        string? capturedPrompt = null;
+        client
+            .Setup(c => c.CreateStructuredJsonAsync(
+                It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
+                It.IsAny<string>(), It.IsAny<int>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
+            .Callback<string, string, string, string, int, TimeSpan, CancellationToken>((_, userPrompt, _, _, _, _, _) => capturedPrompt = userPrompt)
+            .ReturnsAsync(ValidConfidentJson);
+
+        var sut = CreateSut(client);
+        var timeline = Timeline(Event(new DateTime(2024, 3, 15, 14, 3, 0, DateTimeKind.Utc), id: "evt-001"));
+
+        await sut.AnalyzeAsync(timeline, []);
+
+        Assert.NotNull(capturedPrompt);
+        Assert.DoesNotContain("Similar past incidents", capturedPrompt);
+    }
+
+    [Fact]
+    public async Task AnalyzeAsync_NonEmptyContext_ConfidentMode_EchoesReferenceIncidentsOnResult()
+    {
+        var client = new Mock<IAnthropicMessagesClient>();
+        client
+            .Setup(c => c.CreateStructuredJsonAsync(
+                It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
+                It.IsAny<string>(), It.IsAny<int>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(ValidConfidentJson);
+
+        var sut = CreateSut(client);
+        var timeline = Timeline(Event(new DateTime(2024, 3, 15, 14, 3, 0, DateTimeKind.Utc), id: "evt-001"));
+        var context = new[] { new ReferenceIncident { IncidentId = "INC-1001", Summary = "A similar deployment-triggered cascade.", Similarity = 0.8 } };
+
+        var result = await sut.AnalyzeAsync(timeline, context);
+
+        Assert.Equal(AIMode.Confident, result.Mode);
+        Assert.NotNull(result.ReferenceIncidents);
+        var echoed = Assert.Single(result.ReferenceIncidents);
+        Assert.Equal("INC-1001", echoed.IncidentId);
+        Assert.Equal(0.8, echoed.Similarity);
+    }
+
+    [Fact]
+    public async Task AnalyzeAsync_NonEmptyContext_UnavailableMode_EchoesReferenceIncidentsOnResult()
+    {
+        var client = new Mock<IAnthropicMessagesClient>();
+        client
+            .Setup(c => c.CreateStructuredJsonAsync(
+                It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
+                It.IsAny<string>(), It.IsAny<int>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync("{ not valid json");
+
+        var sut = CreateSut(client);
+        var timeline = Timeline(Event(new DateTime(2024, 3, 15, 14, 3, 0, DateTimeKind.Utc)));
+        var context = new[] { new ReferenceIncident { IncidentId = "INC-1001", Summary = "A similar deployment-triggered cascade." } };
+
+        var result = await sut.AnalyzeAsync(timeline, context);
+
+        Assert.Equal(AIMode.Unavailable, result.Mode);
+        Assert.NotNull(result.ReferenceIncidents);
+        Assert.Equal("INC-1001", Assert.Single(result.ReferenceIncidents).IncidentId);
+    }
+
+    [Fact]
+    public async Task AnalyzeAsync_EmptyContext_ReferenceIncidentsIsNullOnResult()
+    {
+        var client = new Mock<IAnthropicMessagesClient>();
+        client
+            .Setup(c => c.CreateStructuredJsonAsync(
+                It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
+                It.IsAny<string>(), It.IsAny<int>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(ValidConfidentJson);
+
+        var sut = CreateSut(client);
+        var timeline = Timeline(Event(new DateTime(2024, 3, 15, 14, 3, 0, DateTimeKind.Utc), id: "evt-001"));
+
+        var result = await sut.AnalyzeAsync(timeline, []);
+
+        Assert.Null(result.ReferenceIncidents);
+    }
+
+    [Fact]
+    public async Task AnalyzeAsync_NullContext_TreatsAsEmptyContextWithoutThrowing()
+    {
+        // context is a legitimately nullable parameter — AnalyzeAsync's never-throws guarantee
+        // covers a null context the same as an empty one, never an ArgumentNullException.
+        var client = new Mock<IAnthropicMessagesClient>();
+        client
+            .Setup(c => c.CreateStructuredJsonAsync(
+                It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
+                It.IsAny<string>(), It.IsAny<int>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(ValidConfidentJson);
+
+        var sut = CreateSut(client);
+        var timeline = Timeline(Event(new DateTime(2024, 3, 15, 14, 3, 0, DateTimeKind.Utc), id: "evt-001"));
+
+        var result = await sut.AnalyzeAsync(timeline, null);
+
+        Assert.Equal(AIMode.Confident, result.Mode);
+        Assert.Null(result.ReferenceIncidents);
+    }
+
+    [Fact]
+    public void AIResult_JsonSerialization_ReferenceIncidentsSerializeWithCamelCaseNames()
+    {
+        var result = new AIResult
+        {
+            Mode = AIMode.Confident,
+            ReferenceIncidents = [new ReferenceIncident { IncidentId = "INC-1001", Summary = "x", Similarity = 0.5 }]
+        };
+        var options = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+
+        var json = JsonSerializer.Serialize(result, options);
+
+        Assert.Contains("\"referenceIncidents\":[{\"incidentId\":\"INC-1001\",\"summary\":\"x\",\"similarity\":0.5}]", json);
     }
 }
