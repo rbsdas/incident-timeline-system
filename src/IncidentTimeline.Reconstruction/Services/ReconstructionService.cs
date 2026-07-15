@@ -106,7 +106,7 @@ public class ReconstructionService(
             CreatedAt = incident.CreatedAt,
             UpdatedAt = incident.UpdatedAt,
             Ai = incident.Ai,
-            Timeline = events.Select(ToTimelineItem).ToList()
+            Timeline = events.Select(ToTimelineEventDto).ToList()
         };
     }
 
@@ -248,7 +248,7 @@ public class ReconstructionService(
             CreatedAt = incident.CreatedAt,
             UpdatedAt = incident.UpdatedAt,
             Ai = incident.Ai,
-            Timeline = events.Select(ToTimelineItem).ToList()
+            Timeline = events.Select(ToTimelineEventDto).ToList()
         };
     }
 
@@ -268,17 +268,24 @@ public class ReconstructionService(
             services,
             cancellationToken);
 
+        // Normalized once and reused for both the match and the echoed Filters.Type, so a
+        // caller passing e.g. ?type=ERROR sees the same casing that was actually matched
+        // against (event types are stored lowercase) rather than their raw input echoed back.
+        var normalizedTypeFilter = typeFilter?.ToLowerInvariant();
+
         var filtered = events.AsEnumerable();
-        if (typeFilter is not null)
-            filtered = filtered.Where(e => e.Type == typeFilter.ToLowerInvariant());
+        if (normalizedTypeFilter is not null)
+            filtered = filtered.Where(e => e.Type == normalizedTypeFilter);
         if (anomalyFilter.HasValue)
             filtered = filtered.Where(e => e.Anomaly == anomalyFilter.Value);
 
         var result = filtered.ToList();
         return new IncidentEventsResult
         {
-            Events = result.Select(ToTimelineItem).ToList(),
-            Total = result.Count
+            IncidentId = incidentId,
+            Filters = new EventFiltersDto { Type = normalizedTypeFilter, Anomaly = anomalyFilter },
+            EventCount = result.Count,
+            Events = result.Select(ToEventDetail).ToList()
         };
     }
 
@@ -288,7 +295,17 @@ public class ReconstructionService(
         return dt.Kind == DateTimeKind.Utc ? dt : dt.ToUniversalTime();
     }
 
-    private static EventTimelineItem ToTimelineItem(IncidentEvent e) => new()
+    private static TimelineEventDto ToTimelineEventDto(IncidentEvent e) => new()
+    {
+        Timestamp = e.Timestamp,
+        Source = e.Source,
+        Service = e.Service,
+        Type = e.Type,
+        Message = e.Message,
+        Anomaly = e.Anomaly
+    };
+
+    private static EventDetailDto ToEventDetail(IncidentEvent e) => new()
     {
         Id = e.Id,
         Timestamp = e.Timestamp,
@@ -296,7 +313,9 @@ public class ReconstructionService(
         Service = e.Service,
         Type = e.Type,
         Message = e.Message,
-        Anomaly = e.Anomaly
+        Anomaly = e.Anomaly,
+        IngestedAt = e.IngestedAt,
+        NormalizedAt = e.NormalizedAt
     };
 
     private static TimelineEventEntry ToSanitizableEvent(IncidentEvent e) => new()

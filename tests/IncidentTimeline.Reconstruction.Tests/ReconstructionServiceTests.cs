@@ -1,3 +1,4 @@
+using System.Text.Json;
 using IncidentTimeline.Core.Models;
 using IncidentTimeline.Reconstruction.Configuration;
 using IncidentTimeline.Reconstruction.Dtos;
@@ -739,7 +740,7 @@ public class ReconstructionServiceTests
         var result = await _sut.GetEventsForIncidentAsync("inc-001", "error", null);
 
         Assert.NotNull(result);
-        Assert.Equal(2, result.Total);
+        Assert.Equal(2, result.EventCount);
         Assert.All(result.Events, e => Assert.Equal("error", e.Type));
     }
 
@@ -760,7 +761,7 @@ public class ReconstructionServiceTests
         var result = await _sut.GetEventsForIncidentAsync("inc-001", "ERROR", null);
 
         Assert.NotNull(result);
-        Assert.Equal(1, result.Total);
+        Assert.Equal(1, result.EventCount);
     }
 
     [Fact]
@@ -782,7 +783,7 @@ public class ReconstructionServiceTests
         var result = await _sut.GetEventsForIncidentAsync("inc-001", null, true);
 
         Assert.NotNull(result);
-        Assert.Equal(2, result.Total);
+        Assert.Equal(2, result.EventCount);
         Assert.All(result.Events, e => Assert.True(e.Anomaly));
     }
 
@@ -800,7 +801,88 @@ public class ReconstructionServiceTests
         var result = await _sut.GetEventsForIncidentAsync("inc-001", null, null);
 
         Assert.NotNull(result);
-        Assert.Equal(3, result.Total);
+        Assert.Equal(3, result.EventCount);
+    }
+
+    [Fact]
+    public async Task GetEventsForIncidentAsync_FilterMatchesNoEvents_ReturnsEmptyResultNotError()
+    {
+        _incidentRepo
+            .Setup(r => r.GetByIncidentIdAsync("inc-001", default))
+            .ReturnsAsync(ExistingIncident("inc-001"));
+
+        _eventRepo
+            .Setup(r => r.GetByWindowAsync(It.IsAny<DateTime>(), It.IsAny<DateTime>(), It.IsAny<IReadOnlyList<string>?>(), default))
+            .ReturnsAsync([Event(Utc(14, 3, 0), type: "info"), Event(Utc(14, 4, 0), type: "info")]);
+
+        var result = await _sut.GetEventsForIncidentAsync("inc-001", "error", null);
+
+        Assert.NotNull(result);
+        Assert.Equal(0, result.EventCount);
+        Assert.Empty(result.Events);
+    }
+
+    [Fact]
+    public async Task GetEventsForIncidentAsync_PopulatesIncidentIdAndFiltersFromArguments()
+    {
+        // Guards the envelope fields added for the /events contract (api-spec.md,
+        // design_document.md) — coverage for these previously existed only at the
+        // controller level against a mocked service, which can't catch a regression
+        // in how GetEventsForIncidentAsync itself builds IncidentId/Filters.
+        _incidentRepo
+            .Setup(r => r.GetByIncidentIdAsync("inc-001", default))
+            .ReturnsAsync(ExistingIncident("inc-001"));
+
+        _eventRepo
+            .Setup(r => r.GetByWindowAsync(It.IsAny<DateTime>(), It.IsAny<DateTime>(), It.IsAny<IReadOnlyList<string>?>(), default))
+            .ReturnsAsync([Event(Utc(14, 3, 0), type: "error", anomaly: true)]);
+
+        var result = await _sut.GetEventsForIncidentAsync("inc-001", "error", true);
+
+        Assert.NotNull(result);
+        Assert.Equal("inc-001", result.IncidentId);
+        Assert.Equal("error", result.Filters.Type);
+        Assert.True(result.Filters.Anomaly);
+    }
+
+    [Fact]
+    public async Task GetEventsForIncidentAsync_ResponseDoesNotExposeDetailField()
+    {
+        // IncidentEvent.Detail is a domain-only field (raw stack traces / extended
+        // payloads — see CLAUDE.md's message-field rule) that must never reach the
+        // wire. EventDetailDto has no Detail property, so this pins that exclusion
+        // down with a real assertion rather than leaving it as an implicit property
+        // of "the DTO doesn't declare the field" — a future copy-paste addition of
+        // Detail onto EventDetailDto would be caught here.
+        const string sentinel = "DETAIL_FIELD_MUST_NOT_BE_EXPOSED";
+
+        _incidentRepo
+            .Setup(r => r.GetByIncidentIdAsync("inc-001", default))
+            .ReturnsAsync(ExistingIncident("inc-001"));
+
+        _eventRepo
+            .Setup(r => r.GetByWindowAsync(It.IsAny<DateTime>(), It.IsAny<DateTime>(), It.IsAny<IReadOnlyList<string>?>(), default))
+            .ReturnsAsync([Event(Utc(14, 3, 0), detail: sentinel)]);
+
+        var result = await _sut.GetEventsForIncidentAsync("inc-001", null, null);
+
+        Assert.NotNull(result);
+        Assert.DoesNotContain(sentinel, JsonSerializer.Serialize(result));
+    }
+
+    [Fact]
+    public async Task ReconstructAsync_TimelineDoesNotExposeDetailField()
+    {
+        const string sentinel = "DETAIL_FIELD_MUST_NOT_BE_EXPOSED";
+
+        _eventRepo
+            .Setup(r => r.GetByWindowAsync(It.IsAny<DateTime>(), It.IsAny<DateTime>(), null, default))
+            .ReturnsAsync([Event(Utc(14, 3, 0), detail: sentinel)]);
+
+        var response = await _sut.ReconstructAsync(Request("14:00", "15:00"));
+
+        Assert.NotNull(response);
+        Assert.DoesNotContain(sentinel, JsonSerializer.Serialize(response.Timeline));
     }
 
     [Fact]
@@ -839,13 +921,15 @@ public class ReconstructionServiceTests
         string service = "payment-api",
         string type = "info",
         bool? anomaly = null,
-        string source = "logs") => new()
+        string source = "logs",
+        string? detail = null) => new()
     {
         Timestamp = timestamp,
         Source = source,
         Service = service,
         Type = type,
         Message = "test event",
+        Detail = detail,
         IngestedAt = DateTime.UtcNow,
         Anomaly = anomaly
     };

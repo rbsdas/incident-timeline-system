@@ -224,7 +224,7 @@ Reconstruction and persistence are one atomic operation.
 | `service` | string | Service name |
 | `type` | string | Normalized event type |
 | `message` | string | Event message |
-| `anomaly` | bool | System-assigned at Scaling Phase 1. At POC reflects seed value if present, otherwise `false`. Unreliable for non-seed events until Scaling Phase 1. |
+| `anomaly` | bool \| null | System-assigned at Scaling Phase 1. At POC reflects the seed value if present; `null` when the source event was never evaluated (the common case for non-seed data) — never coerced to `false`, since that would assert "confirmed not anomalous" for an event that was simply never checked. |
 
 #### AI fields — MVP+ only
 
@@ -402,7 +402,7 @@ Both filters can be combined: `?type=error&anomaly=true`
 | `service` | string | Service name |
 | `type` | string | Normalized event type |
 | `message` | string | Full event message |
-| `anomaly` | bool | Anomaly flag |
+| `anomaly` | bool \| null | Anomaly flag. `null` when the event was never evaluated — see the `timeline[]` `anomaly` note above; the same reasoning applies here. |
 | `ingestedAt` | string (UTC) | When the event was received by the ingestion endpoint |
 | `normalizedAt` | string (UTC) | When normalization pipeline ran on this event |
 

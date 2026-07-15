@@ -15,5 +15,5 @@ public class ReconstructResponse
     public DateTime CreatedAt { get; set; }
     public DateTime UpdatedAt { get; set; }
     public AIResult? Ai { get; set; }
-    public List<EventTimelineItem> Timeline { get; set; } = [];
+    public List<TimelineEventDto> Timeline { get; set; } = [];
 }
