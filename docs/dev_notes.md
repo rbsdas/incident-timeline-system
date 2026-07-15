@@ -253,6 +253,25 @@
   `cancellationToken.IsCancellationRequested` guard used in `AnthropicIncidentAIService.AnalyzeAsync`
   to this catch clause at the same time.
 
+- [x] **AD** — `GET /incidents/{id}/events`'s response DTO hadn't caught up to the schema
+  `design_document.md`/`api-spec.md` already documented: `IncidentEventsResult` was missing
+  `incidentId`/`filters` and used `total` instead of the documented `eventCount`; and the same
+  `EventTimelineItem` DTO was reused for both the lean `timeline[]` array (`POST /incidents/reconstruct`,
+  `GET /incidents/{id}`) and the full `/events` detail array, leaking `id` into `timeline[]` where
+  the docs never show it. → resolved (Feature 12): split into `TimelineEventDto` (lean) and
+  `EventDetailDto` (`id`/`ingestedAt`/`normalizedAt`), and added the missing envelope fields to
+  `IncidentEventsResult`. No `design_document.md` changes were needed — the target shape was
+  already documented there; only the code needed to catch up. `filters` is always a present
+  object (`{}` when nothing was filtered) with only its inner `type`/`anomaly` keys conditionally
+  omitted — an interpretation of "omitted fields were not filtered on" that isn't spelled out
+  verbatim in either doc. Closeout review also caught a genuine `api-spec.md` inaccuracy while
+  auditing this same DTO pair: the `anomaly` field on both `timeline[]` and `/events` full-detail
+  entries was documented as a non-nullable `bool` ("otherwise `false`"), but the code has always
+  passed `IncidentEvent.Anomaly` (`bool?`) straight through unmodified. Coercing to `false` would
+  assert "confirmed not anomalous" for an event that was simply never evaluated — not accurate for
+  non-seed data. Resolved by correcting `api-spec.md` to `bool | null` rather than changing the
+  code to match the (wrong) doc.
+
 ### 🟢 Resolve before Scaling Phase 1
 - [ ] **K** — Define empty window response (200 + empty timeline, incident record still created).
 - [ ] **L** — Add `reconstructedAt` + `isStale` flag to incident record.

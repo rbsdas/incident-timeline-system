@@ -1,8 +1,7 @@
 namespace IncidentTimeline.Reconstruction.Dtos;
 
-public class EventTimelineItem
+public class TimelineEventDto
 {
-    public string? Id { get; set; }
     public DateTime Timestamp { get; set; }
     public string Source { get; set; } = string.Empty;
     public string Service { get; set; } = string.Empty;

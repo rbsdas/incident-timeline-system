@@ -205,6 +205,31 @@ public class IncidentsControllerTests
         Assert.Contains("\"triggerEvent\":{\"eventId\":\"evt-001\"", json);
     }
 
+    [Fact]
+    public async Task GetIncident_Timeline_DoesNotIncludeIdOrIngestionFields()
+    {
+        // Guards the lean timeline[] shape against drifting back toward the richer
+        // /events full-detail shape (EventDetailDto) — they share a mapper source
+        // (IncidentEvent) but must stay distinct DTOs on the wire.
+        var response = SampleResponse("inc-001");
+        response.Timeline = [TimelineItem(Utc(14, 3, 0), anomaly: true)];
+
+        _service
+            .Setup(s => s.GetIncidentAsync("inc-001", default))
+            .ReturnsAsync(response);
+
+        var result = await _sut.GetIncident("inc-001", default);
+
+        var ok = Assert.IsType<OkObjectResult>(result);
+        var body = Assert.IsType<ReconstructResponse>(ok.Value);
+        var options = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+        var json = JsonSerializer.Serialize(body, options);
+
+        Assert.DoesNotContain("\"id\":", json);
+        Assert.DoesNotContain("\"ingestedAt\"", json);
+        Assert.DoesNotContain("\"normalizedAt\"", json);
+    }
+
     // ── GET /incidents/{incidentId}/events ────────────────────────────────────
 
     [Fact]
@@ -224,7 +249,7 @@ public class IncidentsControllerTests
     {
         _service
             .Setup(s => s.GetEventsForIncidentAsync("inc-001", null, null, default))
-            .ReturnsAsync(new IncidentEventsResult { Events = [], Total = 0 });
+            .ReturnsAsync(new IncidentEventsResult { Events = [], EventCount = 0 });
 
         var result = await _sut.GetEvents("inc-001", null, null, default);
 
@@ -236,7 +261,7 @@ public class IncidentsControllerTests
     {
         _service
             .Setup(s => s.GetEventsForIncidentAsync("inc-001", "error", null, default))
-            .ReturnsAsync(new IncidentEventsResult { Events = [], Total = 0 })
+            .ReturnsAsync(new IncidentEventsResult { Events = [], EventCount = 0 })
             .Verifiable();
 
         await _sut.GetEvents("inc-001", "error", null, default);
@@ -249,7 +274,7 @@ public class IncidentsControllerTests
     {
         _service
             .Setup(s => s.GetEventsForIncidentAsync("inc-001", null, true, default))
-            .ReturnsAsync(new IncidentEventsResult { Events = [], Total = 0 })
+            .ReturnsAsync(new IncidentEventsResult { Events = [], EventCount = 0 })
             .Verifiable();
 
         await _sut.GetEvents("inc-001", null, true, default);
@@ -262,7 +287,7 @@ public class IncidentsControllerTests
     {
         _service
             .Setup(s => s.GetEventsForIncidentAsync("inc-001", "error", true, default))
-            .ReturnsAsync(new IncidentEventsResult { Events = [], Total = 0 })
+            .ReturnsAsync(new IncidentEventsResult { Events = [], EventCount = 0 })
             .Verifiable();
 
         await _sut.GetEvents("inc-001", "error", true, default);
@@ -271,24 +296,110 @@ public class IncidentsControllerTests
     }
 
     [Fact]
-    public async Task GetEvents_ReturnsEventsAndTotal()
+    public async Task GetEvents_ReturnsEventsAndEventCount()
     {
-        var items = new List<EventTimelineItem>
+        var items = new List<EventDetailDto>
         {
-            TimelineItem(Utc(14, 3, 0), anomaly: true),
-            TimelineItem(Utc(14, 5, 0))
+            EventDetail("evt-001", Utc(14, 3, 0), anomaly: true),
+            EventDetail("evt-002", Utc(14, 5, 0))
         };
 
         _service
             .Setup(s => s.GetEventsForIncidentAsync("inc-001", null, null, default))
-            .ReturnsAsync(new IncidentEventsResult { Events = items, Total = 2 });
+            .ReturnsAsync(new IncidentEventsResult
+            {
+                IncidentId = "inc-001",
+                Filters = new EventFiltersDto(),
+                Events = items,
+                EventCount = 2
+            });
 
         var result = await _sut.GetEvents("inc-001", null, null, default);
 
         var ok = Assert.IsType<OkObjectResult>(result);
         var body = Assert.IsType<IncidentEventsResult>(ok.Value);
-        Assert.Equal(2, body.Total);
+        Assert.Equal("inc-001", body.IncidentId);
+        Assert.Equal(2, body.EventCount);
         Assert.Equal(2, body.Events.Count);
+    }
+
+    [Fact]
+    public async Task GetEvents_NoFilters_MatchesZeroEvents_ReturnsEmptyResult()
+    {
+        _service
+            .Setup(s => s.GetEventsForIncidentAsync("inc-001", "error", true, default))
+            .ReturnsAsync(new IncidentEventsResult
+            {
+                IncidentId = "inc-001",
+                Filters = new EventFiltersDto { Type = "error", Anomaly = true },
+                Events = [],
+                EventCount = 0
+            });
+
+        var result = await _sut.GetEvents("inc-001", "error", true, default);
+
+        var ok = Assert.IsType<OkObjectResult>(result);
+        var body = Assert.IsType<IncidentEventsResult>(ok.Value);
+        Assert.Equal(0, body.EventCount);
+        Assert.Empty(body.Events);
+    }
+
+    [Fact]
+    public async Task GetEvents_ResponseSerializesEnvelopeAndFullEventDetail()
+    {
+        // Regression coverage for the documented /events contract (api-spec.md,
+        // design_document.md): incidentId/filters/eventCount envelope, and each
+        // event carrying id/ingestedAt/normalizedAt (unlike the leaner timeline[] shape).
+        var response = new IncidentEventsResult
+        {
+            IncidentId = "inc-001",
+            Filters = new EventFiltersDto { Type = "error", Anomaly = true },
+            EventCount = 1,
+            Events = [EventDetail("evt-001", Utc(14, 3, 22), anomaly: true)]
+        };
+
+        _service
+            .Setup(s => s.GetEventsForIncidentAsync("inc-001", "error", true, default))
+            .ReturnsAsync(response);
+
+        var result = await _sut.GetEvents("inc-001", "error", true, default);
+
+        var ok = Assert.IsType<OkObjectResult>(result);
+        var body = Assert.IsType<IncidentEventsResult>(ok.Value);
+        var options = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+        var json = JsonSerializer.Serialize(body, options);
+
+        Assert.Contains("\"incidentId\":\"inc-001\"", json);
+        Assert.Contains("\"filters\":{\"type\":\"error\",\"anomaly\":true}", json);
+        Assert.Contains("\"eventCount\":1", json);
+        Assert.Contains("\"id\":\"evt-001\"", json);
+        Assert.Contains("\"ingestedAt\"", json);
+        Assert.Contains("\"normalizedAt\"", json);
+    }
+
+    [Fact]
+    public async Task GetEvents_FiltersOmitAbsentKeys_WhenNoQueryFilterSupplied()
+    {
+        var response = new IncidentEventsResult
+        {
+            IncidentId = "inc-001",
+            Filters = new EventFiltersDto(),
+            EventCount = 0,
+            Events = []
+        };
+
+        _service
+            .Setup(s => s.GetEventsForIncidentAsync("inc-001", null, null, default))
+            .ReturnsAsync(response);
+
+        var result = await _sut.GetEvents("inc-001", null, null, default);
+
+        var ok = Assert.IsType<OkObjectResult>(result);
+        var body = Assert.IsType<IncidentEventsResult>(ok.Value);
+        var options = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+        var json = JsonSerializer.Serialize(body, options);
+
+        Assert.Contains("\"filters\":{}", json);
     }
 
     // ── POST /incidents/reconstruct ───────────────────────────────────────────
@@ -309,6 +420,33 @@ public class IncidentsControllerTests
         var result = await _sut.Reconstruct(request, default);
 
         Assert.IsType<NotFoundObjectResult>(result);
+    }
+
+    [Fact]
+    public async Task Reconstruct_Timeline_DoesNotIncludeIdOrIngestionFields()
+    {
+        var response = SampleResponse("inc-001");
+        response.Timeline = [TimelineItem(Utc(14, 3, 0), anomaly: true)];
+
+        _service
+            .Setup(s => s.ReconstructAsync(It.IsAny<ReconstructRequest>(), default))
+            .ReturnsAsync(response);
+
+        var request = new ReconstructRequest
+        {
+            Window = new ReconstructWindowDto { Start = "2026-03-15T14:00:00Z", End = "2026-03-15T15:00:00Z" }
+        };
+
+        var result = await _sut.Reconstruct(request, default);
+
+        var ok = Assert.IsType<OkObjectResult>(result);
+        var body = Assert.IsType<ReconstructResponse>(ok.Value);
+        var options = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+        var json = JsonSerializer.Serialize(body, options);
+
+        Assert.DoesNotContain("\"id\":", json);
+        Assert.DoesNotContain("\"ingestedAt\"", json);
+        Assert.DoesNotContain("\"normalizedAt\"", json);
     }
 
     // ── POST /incidents/reconstruct/pull ──────────────────────────────────────
@@ -516,7 +654,7 @@ public class IncidentsControllerTests
         Connector = new ConnectorRequestDto { Type = connectorType, Collection = collection }
     };
 
-    private static EventTimelineItem TimelineItem(DateTime timestamp, bool? anomaly = null) => new()
+    private static TimelineEventDto TimelineItem(DateTime timestamp, bool? anomaly = null) => new()
     {
         Timestamp = timestamp,
         Source = "logs",
@@ -524,5 +662,18 @@ public class IncidentsControllerTests
         Type = "info",
         Message = "test event",
         Anomaly = anomaly
+    };
+
+    private static EventDetailDto EventDetail(string id, DateTime timestamp, bool? anomaly = null) => new()
+    {
+        Id = id,
+        Timestamp = timestamp,
+        Source = "logs",
+        Service = "payment-api",
+        Type = "info",
+        Message = "test event",
+        Anomaly = anomaly,
+        IngestedAt = timestamp,
+        NormalizedAt = timestamp
     };
 }
