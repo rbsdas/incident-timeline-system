@@ -22,6 +22,62 @@ public class IncidentsControllerTests
         _sut = new IncidentsController(_service.Object, _pullService.Object);
     }
 
+    // ── GET /incidents ─────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task ListIncidents_ReturnsOk_WithServiceResult()
+    {
+        var summaries = new List<IncidentSummaryDto> { SampleSummary("inc-001") };
+        _service
+            .Setup(s => s.ListIncidentsAsync(default))
+            .ReturnsAsync(summaries);
+
+        var result = await _sut.ListIncidents(default);
+
+        var ok = Assert.IsType<OkObjectResult>(result);
+        Assert.Same(summaries, ok.Value);
+    }
+
+    [Fact]
+    public async Task ListIncidents_NoIncidents_ReturnsEmptyArrayNot404()
+    {
+        _service
+            .Setup(s => s.ListIncidentsAsync(default))
+            .ReturnsAsync([]);
+
+        var result = await _sut.ListIncidents(default);
+
+        var ok = Assert.IsType<OkObjectResult>(result);
+        var body = Assert.IsAssignableFrom<IReadOnlyList<IncidentSummaryDto>>(ok.Value);
+        Assert.Empty(body);
+    }
+
+    [Fact]
+    public async Task ListIncidents_JsonShape_SerializesAiModeOnly_OmitsNotesAndFullAiFields()
+    {
+        // Regression coverage pinning the lean-summary shape against drifting back
+        // toward the full ReconstructResponse/AIResult shape used by GET /incidents/{id}.
+        var summaries = new List<IncidentSummaryDto>
+        {
+            SampleSummary("inc-001", severity: "high", discoveredBy: "on-call", aiMode: AIMode.Confident)
+        };
+        _service
+            .Setup(s => s.ListIncidentsAsync(default))
+            .ReturnsAsync(summaries);
+
+        var result = await _sut.ListIncidents(default);
+
+        var ok = Assert.IsType<OkObjectResult>(result);
+        var options = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+        var json = JsonSerializer.Serialize(ok.Value, options);
+
+        Assert.Contains("\"aiMode\":\"confident\"", json);
+        Assert.DoesNotContain("\"notes\"", json);
+        Assert.DoesNotContain("\"summary\"", json);
+        Assert.DoesNotContain("\"rootCauseHypotheses\"", json);
+        Assert.DoesNotContain("\"timeline\"", json);
+    }
+
     // ── GET /incidents/{incidentId} ───────────────────────────────────────────
 
     [Fact]
@@ -228,6 +284,113 @@ public class IncidentsControllerTests
         Assert.DoesNotContain("\"id\":", json);
         Assert.DoesNotContain("\"ingestedAt\"", json);
         Assert.DoesNotContain("\"normalizedAt\"", json);
+    }
+
+    // ── PATCH /incidents/{incidentId} ─────────────────────────────────────────
+
+    [Fact]
+    public async Task PatchIncident_UnknownIncidentId_Returns404()
+    {
+        _service
+            .Setup(s => s.PatchIncidentAsync("unknown-id", It.IsAny<PatchIncidentRequest>(), default))
+            .ReturnsAsync((ReconstructResponse?)null);
+
+        var result = await _sut.PatchIncident("unknown-id", new PatchIncidentRequest(), default);
+
+        Assert.IsType<NotFoundObjectResult>(result);
+    }
+
+    [Fact]
+    public async Task PatchIncident_KnownIncidentId_Returns200()
+    {
+        _service
+            .Setup(s => s.PatchIncidentAsync("inc-001", It.IsAny<PatchIncidentRequest>(), default))
+            .ReturnsAsync(SampleResponse("inc-001"));
+
+        var result = await _sut.PatchIncident("inc-001", new PatchIncidentRequest { Severity = "high" }, default);
+
+        Assert.IsType<OkObjectResult>(result);
+    }
+
+    [Fact]
+    public async Task PatchIncident_PassesIncidentIdAndRequestToService()
+    {
+        var request = new PatchIncidentRequest { Notes = "on-call paged" };
+        _service
+            .Setup(s => s.PatchIncidentAsync("inc-001", request, default))
+            .ReturnsAsync(SampleResponse("inc-001"))
+            .Verifiable();
+
+        await _sut.PatchIncident("inc-001", request, default);
+
+        _service.Verify(s => s.PatchIncidentAsync("inc-001", request, default), Times.Once);
+    }
+
+    [Fact]
+    public async Task PatchIncident_ResponseReflectsServiceResult()
+    {
+        var expected = SampleResponse("inc-001", severity: "high", notes: "payment disruption");
+        _service
+            .Setup(s => s.PatchIncidentAsync("inc-001", It.IsAny<PatchIncidentRequest>(), default))
+            .ReturnsAsync(expected);
+
+        var result = await _sut.PatchIncident("inc-001", new PatchIncidentRequest { Severity = "high" }, default);
+
+        var ok = Assert.IsType<OkObjectResult>(result);
+        var body = Assert.IsType<ReconstructResponse>(ok.Value);
+        Assert.Equal("high", body.Severity);
+        Assert.Equal("payment disruption", body.Notes);
+    }
+
+    [Fact]
+    public async Task PatchIncident_AllFieldsAbsent_StillReturns200()
+    {
+        _service
+            .Setup(s => s.PatchIncidentAsync("inc-001", It.IsAny<PatchIncidentRequest>(), default))
+            .ReturnsAsync(SampleResponse("inc-001"));
+
+        var result = await _sut.PatchIncident("inc-001", new PatchIncidentRequest(), default);
+
+        Assert.IsType<OkObjectResult>(result);
+    }
+
+    // ── DELETE /incidents/{incidentId} ────────────────────────────────────────
+
+    [Fact]
+    public async Task DeleteIncident_UnknownIncidentId_Returns404()
+    {
+        _service
+            .Setup(s => s.DeleteIncidentAsync("unknown-id", default))
+            .ReturnsAsync(false);
+
+        var result = await _sut.DeleteIncident("unknown-id", default);
+
+        Assert.IsType<NotFoundObjectResult>(result);
+    }
+
+    [Fact]
+    public async Task DeleteIncident_KnownIncidentId_Returns204()
+    {
+        _service
+            .Setup(s => s.DeleteIncidentAsync("inc-001", default))
+            .ReturnsAsync(true);
+
+        var result = await _sut.DeleteIncident("inc-001", default);
+
+        Assert.IsType<NoContentResult>(result);
+    }
+
+    [Fact]
+    public async Task DeleteIncident_PassesIncidentIdToService()
+    {
+        _service
+            .Setup(s => s.DeleteIncidentAsync("inc-001", default))
+            .ReturnsAsync(true)
+            .Verifiable();
+
+        await _sut.DeleteIncident("inc-001", default);
+
+        _service.Verify(s => s.DeleteIncidentAsync("inc-001", default), Times.Once);
     }
 
     // ── GET /incidents/{incidentId}/events ────────────────────────────────────
@@ -638,6 +801,28 @@ public class IncidentsControllerTests
         CreatedAt = new DateTime(2026, 3, 15, 13, 0, 0, DateTimeKind.Utc),
         UpdatedAt = new DateTime(2026, 3, 15, 14, 0, 0, DateTimeKind.Utc),
         Timeline = []
+    };
+
+    private static IncidentSummaryDto SampleSummary(
+        string incidentId,
+        string? severity = null,
+        string? discoveredBy = null,
+        AIMode? aiMode = null) => new()
+    {
+        IncidentId = incidentId,
+        Window = new ReconstructWindowDto
+        {
+            Start = "2026-03-15T14:00:00Z",
+            End = "2026-03-15T15:00:00Z"
+        },
+        Services = [],
+        EventCount = 0,
+        AnomalyCount = 0,
+        Severity = severity,
+        DiscoveredBy = discoveredBy,
+        CreatedAt = new DateTime(2026, 3, 15, 13, 0, 0, DateTimeKind.Utc),
+        UpdatedAt = new DateTime(2026, 3, 15, 14, 0, 0, DateTimeKind.Utc),
+        AiMode = aiMode
     };
 
     private static PullReconstructRequest PullRequest(

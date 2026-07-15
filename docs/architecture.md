@@ -96,13 +96,19 @@ Metadata fields (`discoveredBy`, `severity`, `notes`, etc.) live on the incident
 
 ## REST API
 
-Four endpoints at POC:
+Four endpoints at POC, plus three MVP additions for incident lifecycle management:
 
 **POST /events/ingest** — batch ingest of mixed events from any source combination.
 
 **POST /incidents/reconstruct** — reconstruct a chronological timeline for a given window, persist the result as an incident record, return the full timeline JSON and assigned `incidentId`.
 
+**GET /incidents** (MVP) — list every stored incident as a lean summary (no timeline, no per-incident events re-query). No pagination at MVP.
+
 **GET /incidents/{id}** — retrieve a stored incident record with timeline assembled at query time.
+
+**PATCH /incidents/{id}** (MVP) — metadata-only update (`severity`/`notes`/`discoveredBy`). `window`/`services` remain reconstruct-only.
+
+**DELETE /incidents/{id}** (MVP) — hard-delete an incident record. Never touches the events collection, since events are immutable and never tagged with `incidentId`.
 
 **GET /incidents/{id}/events** — full event detail for an incident with optional `type` and `anomaly` filters.
 

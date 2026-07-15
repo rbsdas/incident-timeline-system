@@ -318,6 +318,87 @@ public class ReconstructionServiceTests
         Assert.Equal(result.EventCount, result.Timeline.Count);
     }
 
+    [Fact]
+    public async Task ReconstructAsync_UpdateOmitsMetadataFields_PreservesExistingSeverityNotesDiscoveredBy()
+    {
+        // Regression: ReconstructAsync's update path used to overwrite DiscoveredBy/
+        // Severity/Notes unconditionally from the request, wiping them to null whenever
+        // an update call omitted them (e.g. a window-only widen). This is exactly the
+        // scenario a PATCH-set value could get silently clobbered by.
+        const string id = "existing-incident-001";
+        _incidentRepo
+            .Setup(r => r.GetByIncidentIdAsync(id, default))
+            .ReturnsAsync(ExistingIncident(id, severity: "high", notes: "original notes", discoveredBy: "alice"));
+        _eventRepo
+            .Setup(r => r.GetByWindowAsync(It.IsAny<DateTime>(), It.IsAny<DateTime>(), It.IsAny<IReadOnlyList<string>?>(), default))
+            .ReturnsAsync([]);
+
+        var result = await _sut.ReconstructAsync(Request("14:00", "15:00", incidentId: id));
+
+        Assert.Equal("high", result.Severity);
+        Assert.Equal("original notes", result.Notes);
+        Assert.Equal("alice", result.DiscoveredBy);
+    }
+
+    [Fact]
+    public async Task ReconstructAsync_UpdateProvidesNewMetadataFields_OverwritesExisting()
+    {
+        const string id = "existing-incident-001";
+        _incidentRepo
+            .Setup(r => r.GetByIncidentIdAsync(id, default))
+            .ReturnsAsync(ExistingIncident(id, severity: "low", notes: "old", discoveredBy: "bob"));
+        _eventRepo
+            .Setup(r => r.GetByWindowAsync(It.IsAny<DateTime>(), It.IsAny<DateTime>(), It.IsAny<IReadOnlyList<string>?>(), default))
+            .ReturnsAsync([]);
+
+        var result = await _sut.ReconstructAsync(new ReconstructRequest
+        {
+            IncidentId = id,
+            Window = new ReconstructWindowDto { Start = "2026-03-15T14:00:00Z", End = "2026-03-15T15:00:00Z" },
+            Severity = "critical",
+            Notes = "new notes",
+            DiscoveredBy = "carol"
+        });
+
+        Assert.Equal("critical", result.Severity);
+        Assert.Equal("new notes", result.Notes);
+        Assert.Equal("carol", result.DiscoveredBy);
+    }
+
+    [Fact]
+    public async Task ReconstructAsync_NewIncident_MetadataFieldsAbsent_StayNull()
+    {
+        _eventRepo
+            .Setup(r => r.GetByWindowAsync(It.IsAny<DateTime>(), It.IsAny<DateTime>(), It.IsAny<IReadOnlyList<string>?>(), default))
+            .ReturnsAsync([]);
+
+        var result = await _sut.ReconstructAsync(Request("14:00", "15:00"));
+
+        Assert.Null(result.Severity);
+        Assert.Null(result.Notes);
+        Assert.Null(result.DiscoveredBy);
+    }
+
+    [Fact]
+    public async Task ReconstructAsync_ResponseReflectsPersistedMergedValues_NotRawRequestValues()
+    {
+        // The response used to echo raw request.Severity (null, since this update omits
+        // it) instead of the persisted, merged value — a second bug alongside the
+        // overwrite bug above. This proves the response tracks what was actually stored.
+        const string id = "existing-incident-001";
+        _incidentRepo
+            .Setup(r => r.GetByIncidentIdAsync(id, default))
+            .ReturnsAsync(ExistingIncident(id, severity: "high"));
+        _eventRepo
+            .Setup(r => r.GetByWindowAsync(It.IsAny<DateTime>(), It.IsAny<DateTime>(), It.IsAny<IReadOnlyList<string>?>(), default))
+            .ReturnsAsync([]);
+
+        var result = await _sut.ReconstructAsync(Request("14:00", "15:00", incidentId: id));
+
+        Assert.Equal("high", result.Severity);
+        _incidentRepo.Verify(r => r.UpsertAsync(It.Is<Incident>(i => i.Severity == "high"), default), Times.Once);
+    }
+
     // ── AI integration ───────────────────────────────────────────────────────
 
     [Fact]
@@ -911,6 +992,293 @@ public class ReconstructionServiceTests
             default), Times.Once);
     }
 
+    // ── ListIncidentsAsync ───────────────────────────────────────────────────
+
+    [Fact]
+    public async Task ListIncidentsAsync_NoIncidents_ReturnsEmptyList()
+    {
+        _incidentRepo.Setup(r => r.GetAllAsync(default)).ReturnsAsync([]);
+
+        var result = await _sut.ListIncidentsAsync();
+
+        Assert.Empty(result);
+    }
+
+    [Fact]
+    public async Task ListIncidentsAsync_MapsIncidentFieldsToSummaryDto()
+    {
+        var incident = ExistingIncident(
+            "inc-001",
+            windowFrom: Utc(14, 0, 0),
+            windowTo: Utc(15, 0, 0),
+            services: ["payment-api"],
+            severity: "high",
+            discoveredBy: "alice",
+            eventCount: 18,
+            anomalyCount: 9);
+        _incidentRepo.Setup(r => r.GetAllAsync(default)).ReturnsAsync([incident]);
+
+        var result = await _sut.ListIncidentsAsync();
+
+        var summary = Assert.Single(result);
+        Assert.Equal("inc-001", summary.IncidentId);
+        Assert.Equal("2026-03-15T14:00:00.0000000Z", summary.Window.Start);
+        Assert.Equal("2026-03-15T15:00:00.0000000Z", summary.Window.End);
+        Assert.Equal(["payment-api"], summary.Services);
+        Assert.Equal(18, summary.EventCount);
+        Assert.Equal(9, summary.AnomalyCount);
+        Assert.Equal("high", summary.Severity);
+        Assert.Equal("alice", summary.DiscoveredBy);
+        Assert.Equal(incident.CreatedAt, summary.CreatedAt);
+        Assert.Equal(incident.UpdatedAt, summary.UpdatedAt);
+    }
+
+    [Fact]
+    public async Task ListIncidentsAsync_UsesStoredEventCountAndAnomalyCount_NeverReQueriesEvents()
+    {
+        var incident = ExistingIncident("inc-001", eventCount: 5, anomalyCount: 2);
+        _incidentRepo.Setup(r => r.GetAllAsync(default)).ReturnsAsync([incident]);
+
+        var result = await _sut.ListIncidentsAsync();
+
+        Assert.Equal(5, result[0].EventCount);
+        Assert.Equal(2, result[0].AnomalyCount);
+        _eventRepo.Verify(r => r.GetByWindowAsync(
+            It.IsAny<DateTime>(), It.IsAny<DateTime>(), It.IsAny<IReadOnlyList<string>?>(), default), Times.Never);
+    }
+
+    [Fact]
+    public async Task ListIncidentsAsync_AiPresent_MapsModeOnly()
+    {
+        var incident = ExistingIncident("inc-001", ai: new AIResult { Mode = AIMode.Confident, Summary = "x" });
+        _incidentRepo.Setup(r => r.GetAllAsync(default)).ReturnsAsync([incident]);
+
+        var result = await _sut.ListIncidentsAsync();
+
+        Assert.Equal(AIMode.Confident, result[0].AiMode);
+    }
+
+    [Fact]
+    public async Task ListIncidentsAsync_AiNull_AiModeIsNull()
+    {
+        var incident = ExistingIncident("inc-001");
+        _incidentRepo.Setup(r => r.GetAllAsync(default)).ReturnsAsync([incident]);
+
+        var result = await _sut.ListIncidentsAsync();
+
+        Assert.Null(result[0].AiMode);
+    }
+
+    [Fact]
+    public async Task ListIncidentsAsync_PreservesRepositoryOrder()
+    {
+        var incidents = new List<Incident>
+        {
+            ExistingIncident("inc-003"),
+            ExistingIncident("inc-001"),
+            ExistingIncident("inc-002")
+        };
+        _incidentRepo.Setup(r => r.GetAllAsync(default)).ReturnsAsync(incidents);
+
+        var result = await _sut.ListIncidentsAsync();
+
+        Assert.Equal(["inc-003", "inc-001", "inc-002"], result.Select(r => r.IncidentId));
+    }
+
+    // ── PatchIncidentAsync ───────────────────────────────────────────────────
+
+    [Fact]
+    public async Task PatchIncidentAsync_UnknownIncidentId_ReturnsNull()
+    {
+        _incidentRepo
+            .Setup(r => r.GetByIncidentIdAsync("unknown-id", default))
+            .ReturnsAsync((Incident?)null);
+
+        var result = await _sut.PatchIncidentAsync("unknown-id", new PatchIncidentRequest());
+
+        Assert.Null(result);
+    }
+
+    [Fact]
+    public async Task PatchIncidentAsync_MergesOnlyProvidedFields_PreservesOthers()
+    {
+        const string id = "inc-001";
+        _incidentRepo
+            .Setup(r => r.GetByIncidentIdAsync(id, default))
+            .ReturnsAsync(ExistingIncident(id, severity: "low", notes: "original", discoveredBy: "alice"));
+        _eventRepo
+            .Setup(r => r.GetByWindowAsync(It.IsAny<DateTime>(), It.IsAny<DateTime>(), It.IsAny<IReadOnlyList<string>?>(), default))
+            .ReturnsAsync([]);
+
+        var result = await _sut.PatchIncidentAsync(id, new PatchIncidentRequest { Severity = "high" });
+
+        Assert.NotNull(result);
+        Assert.Equal("high", result.Severity);
+        Assert.Equal("original", result.Notes);
+        Assert.Equal("alice", result.DiscoveredBy);
+    }
+
+    [Fact]
+    public async Task PatchIncidentAsync_AllFieldsProvided_OverwritesAll()
+    {
+        const string id = "inc-001";
+        _incidentRepo
+            .Setup(r => r.GetByIncidentIdAsync(id, default))
+            .ReturnsAsync(ExistingIncident(id, severity: "low", notes: "old", discoveredBy: "bob"));
+        _eventRepo
+            .Setup(r => r.GetByWindowAsync(It.IsAny<DateTime>(), It.IsAny<DateTime>(), It.IsAny<IReadOnlyList<string>?>(), default))
+            .ReturnsAsync([]);
+
+        var result = await _sut.PatchIncidentAsync(id, new PatchIncidentRequest
+        {
+            Severity = "critical",
+            Notes = "new notes",
+            DiscoveredBy = "carol"
+        });
+
+        Assert.NotNull(result);
+        Assert.Equal("critical", result.Severity);
+        Assert.Equal("new notes", result.Notes);
+        Assert.Equal("carol", result.DiscoveredBy);
+    }
+
+    [Fact]
+    public async Task PatchIncidentAsync_AllFieldsAbsent_NoOpStillSucceedsAndBumpsUpdatedAt()
+    {
+        const string id = "inc-001";
+        var originalUpdatedAt = new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        var incident = ExistingIncident(id, severity: "high");
+        incident.UpdatedAt = originalUpdatedAt;
+        _incidentRepo.Setup(r => r.GetByIncidentIdAsync(id, default)).ReturnsAsync(incident);
+        _eventRepo
+            .Setup(r => r.GetByWindowAsync(It.IsAny<DateTime>(), It.IsAny<DateTime>(), It.IsAny<IReadOnlyList<string>?>(), default))
+            .ReturnsAsync([]);
+
+        var result = await _sut.PatchIncidentAsync(id, new PatchIncidentRequest());
+
+        Assert.NotNull(result);
+        Assert.Equal("high", result.Severity);
+        Assert.True(result.UpdatedAt > originalUpdatedAt);
+    }
+
+    [Fact]
+    public async Task PatchIncidentAsync_PreservesWindowServicesCreatedAtEventCountsAndAi()
+    {
+        const string id = "inc-001";
+        var ai = new AIResult { Mode = AIMode.Confident, Summary = "existing analysis" };
+        var incident = ExistingIncident(
+            id,
+            windowFrom: Utc(14, 0, 0),
+            windowTo: Utc(15, 0, 0),
+            services: ["payment-api"],
+            eventCount: 18,
+            anomalyCount: 9,
+            ai: ai);
+        _incidentRepo.Setup(r => r.GetByIncidentIdAsync(id, default)).ReturnsAsync(incident);
+        _eventRepo
+            .Setup(r => r.GetByWindowAsync(Utc(14, 0, 0), Utc(15, 0, 0), It.IsAny<IReadOnlyList<string>?>(), default))
+            .ReturnsAsync(Enumerable.Range(0, 18).Select(i => Event(Utc(14, 0, i))).ToList());
+
+        var result = await _sut.PatchIncidentAsync(id, new PatchIncidentRequest { Severity = "high" });
+
+        Assert.NotNull(result);
+        Assert.Equal("2026-03-15T14:00:00.0000000Z", result.Window.Start);
+        Assert.Equal("2026-03-15T15:00:00.0000000Z", result.Window.End);
+        Assert.Equal(["payment-api"], result.Services);
+        Assert.Equal(incident.CreatedAt, result.CreatedAt);
+        Assert.Same(ai, result.Ai);
+    }
+
+    [Fact]
+    public async Task PatchIncidentAsync_PersistsViaUpsert()
+    {
+        const string id = "inc-001";
+        _incidentRepo.Setup(r => r.GetByIncidentIdAsync(id, default)).ReturnsAsync(ExistingIncident(id));
+        _eventRepo
+            .Setup(r => r.GetByWindowAsync(It.IsAny<DateTime>(), It.IsAny<DateTime>(), It.IsAny<IReadOnlyList<string>?>(), default))
+            .ReturnsAsync([]);
+
+        await _sut.PatchIncidentAsync(id, new PatchIncidentRequest { Severity = "high" });
+
+        _incidentRepo.Verify(r => r.UpsertAsync(It.Is<Incident>(i => i.Severity == "high"), default), Times.Once);
+    }
+
+    [Fact]
+    public async Task PatchIncidentAsync_ResponseTimelineReAssembledFromCurrentWindow()
+    {
+        const string id = "inc-001";
+        _incidentRepo
+            .Setup(r => r.GetByIncidentIdAsync(id, default))
+            .ReturnsAsync(ExistingIncident(id, windowFrom: Utc(14, 0, 0), windowTo: Utc(15, 0, 0)));
+        _eventRepo
+            .Setup(r => r.GetByWindowAsync(Utc(14, 0, 0), Utc(15, 0, 0), It.IsAny<IReadOnlyList<string>?>(), default))
+            .ReturnsAsync([Event(Utc(14, 3, 0)), Event(Utc(14, 5, 0))]);
+
+        var result = await _sut.PatchIncidentAsync(id, new PatchIncidentRequest { Severity = "high" });
+
+        Assert.NotNull(result);
+        Assert.Equal(2, result.Timeline.Count);
+        Assert.Equal(2, result.EventCount);
+    }
+
+    [Fact]
+    public async Task PatchIncidentAsync_DoesNotReinvokeAIService()
+    {
+        const string id = "inc-001";
+        _incidentRepo.Setup(r => r.GetByIncidentIdAsync(id, default)).ReturnsAsync(ExistingIncident(id));
+        _eventRepo
+            .Setup(r => r.GetByWindowAsync(It.IsAny<DateTime>(), It.IsAny<DateTime>(), It.IsAny<IReadOnlyList<string>?>(), default))
+            .ReturnsAsync([]);
+
+        await _sut.PatchIncidentAsync(id, new PatchIncidentRequest { Severity = "high" });
+
+        _aiService.Verify(a => a.AnalyzeAsync(It.IsAny<SanitizedTimeline>(), It.IsAny<IEnumerable<ReferenceIncident>>(), default), Times.Never);
+        _contextRetriever.Verify(c => c.GetRelevantContextAsync(It.IsAny<SanitizedTimeline>(), default), Times.Never);
+    }
+
+    // ── DeleteIncidentAsync ──────────────────────────────────────────────────
+
+    [Fact]
+    public async Task DeleteIncidentAsync_UnknownIncidentId_ReturnsFalse()
+    {
+        _incidentRepo.Setup(r => r.DeleteAsync("unknown-id", default)).ReturnsAsync(false);
+
+        var result = await _sut.DeleteIncidentAsync("unknown-id");
+
+        Assert.False(result);
+    }
+
+    [Fact]
+    public async Task DeleteIncidentAsync_KnownIncidentId_ReturnsTrue()
+    {
+        _incidentRepo.Setup(r => r.DeleteAsync("inc-001", default)).ReturnsAsync(true);
+
+        var result = await _sut.DeleteIncidentAsync("inc-001");
+
+        Assert.True(result);
+    }
+
+    [Fact]
+    public async Task DeleteIncidentAsync_DelegatesToRepository()
+    {
+        _incidentRepo.Setup(r => r.DeleteAsync("inc-001", default)).ReturnsAsync(true).Verifiable();
+
+        await _sut.DeleteIncidentAsync("inc-001");
+
+        _incidentRepo.Verify(r => r.DeleteAsync("inc-001", default), Times.Once);
+    }
+
+    [Fact]
+    public async Task DeleteIncidentAsync_NeverTouchesEventsCollection()
+    {
+        _incidentRepo.Setup(r => r.DeleteAsync("inc-001", default)).ReturnsAsync(true);
+
+        await _sut.DeleteIncidentAsync("inc-001");
+
+        _eventRepo.Verify(r => r.GetByWindowAsync(
+            It.IsAny<DateTime>(), It.IsAny<DateTime>(), It.IsAny<IReadOnlyList<string>?>(), default), Times.Never);
+    }
+
     // ── Helpers ───────────────────────────────────────────────────────────────
 
     private static DateTime Utc(int hour, int minute, int second) =>
@@ -960,7 +1328,13 @@ public class ReconstructionServiceTests
         DateTime? windowFrom = null,
         DateTime? windowTo = null,
         DateTime? createdAt = null,
-        List<string>? services = null) => new()
+        List<string>? services = null,
+        string? severity = null,
+        string? notes = null,
+        string? discoveredBy = null,
+        int eventCount = 0,
+        int anomalyCount = 0,
+        AIResult? ai = null) => new()
     {
         Id = "6789abcdef1234567890abcd",
         IncidentId = incidentId,
@@ -970,9 +1344,13 @@ public class ReconstructionServiceTests
             To = windowTo ?? new DateTime(2026, 3, 15, 15, 0, 0, DateTimeKind.Utc)
         },
         Services = services ?? [],
-        EventCount = 0,
-        AnomalyCount = 0,
+        EventCount = eventCount,
+        AnomalyCount = anomalyCount,
+        Severity = severity,
+        Notes = notes,
+        DiscoveredBy = discoveredBy,
         CreatedAt = createdAt ?? new DateTime(2026, 3, 15, 13, 0, 0, DateTimeKind.Utc),
-        UpdatedAt = new DateTime(2026, 3, 15, 13, 0, 0, DateTimeKind.Utc)
+        UpdatedAt = new DateTime(2026, 3, 15, 13, 0, 0, DateTimeKind.Utc),
+        Ai = ai
     };
 }

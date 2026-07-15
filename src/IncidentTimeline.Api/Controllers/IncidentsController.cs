@@ -91,6 +91,13 @@ public class IncidentsController(
         return null;
     }
 
+    [HttpGet]
+    public async Task<IActionResult> ListIncidents(CancellationToken cancellationToken)
+    {
+        var incidents = await reconstructionService.ListIncidentsAsync(cancellationToken);
+        return Ok(incidents);
+    }
+
     [HttpGet("{incidentId}")]
     public async Task<IActionResult> GetIncident(string incidentId, CancellationToken cancellationToken)
     {
@@ -98,6 +105,27 @@ public class IncidentsController(
         if (response is null)
             return NotFound(new { error = $"Incident '{incidentId}' not found." });
         return Ok(response);
+    }
+
+    [HttpPatch("{incidentId}")]
+    public async Task<IActionResult> PatchIncident(
+        string incidentId,
+        [FromBody] PatchIncidentRequest request,
+        CancellationToken cancellationToken)
+    {
+        var response = await reconstructionService.PatchIncidentAsync(incidentId, request, cancellationToken);
+        if (response is null)
+            return NotFound(new { error = $"Incident '{incidentId}' not found." });
+        return Ok(response);
+    }
+
+    [HttpDelete("{incidentId}")]
+    public async Task<IActionResult> DeleteIncident(string incidentId, CancellationToken cancellationToken)
+    {
+        var deleted = await reconstructionService.DeleteIncidentAsync(incidentId, cancellationToken);
+        if (!deleted)
+            return NotFound(new { error = $"Incident '{incidentId}' not found." });
+        return NoContent();
     }
 
     [HttpGet("{incidentId}/events")]

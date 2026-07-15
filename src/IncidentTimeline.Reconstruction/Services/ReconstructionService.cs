@@ -79,9 +79,9 @@ public class ReconstructionService(
             Services = services?.ToList() ?? [],
             EventCount = eventCount,
             AnomalyCount = anomalyCount,
-            DiscoveredBy = request.DiscoveredBy,
-            Severity = request.Severity,
-            Notes = request.Notes,
+            DiscoveredBy = request.DiscoveredBy ?? existing?.DiscoveredBy,
+            Severity = request.Severity ?? existing?.Severity,
+            Notes = request.Notes ?? existing?.Notes,
             CreatedAt = existing?.CreatedAt ?? now,
             UpdatedAt = now,
             Ai = aiResult
@@ -100,9 +100,9 @@ public class ReconstructionService(
             Services = incident.Services,
             EventCount = eventCount,
             AnomalyCount = anomalyCount,
-            DiscoveredBy = request.DiscoveredBy,
-            Severity = request.Severity,
-            Notes = request.Notes,
+            DiscoveredBy = incident.DiscoveredBy,
+            Severity = incident.Severity,
+            Notes = incident.Notes,
             CreatedAt = incident.CreatedAt,
             UpdatedAt = incident.UpdatedAt,
             Ai = incident.Ai,
@@ -224,32 +224,7 @@ public class ReconstructionService(
         var incident = await incidentRepository.GetByIncidentIdAsync(incidentId, cancellationToken);
         if (incident is null) return null;
 
-        var services = incident.Services.Count > 0 ? (IReadOnlyList<string>)incident.Services : null;
-        var events = await eventQueryRepository.GetByWindowAsync(
-            incident.Window.From,
-            incident.Window.To,
-            services,
-            cancellationToken);
-
-        return new ReconstructResponse
-        {
-            IncidentId = incident.IncidentId,
-            Window = new ReconstructWindowDto
-            {
-                Start = incident.Window.From.ToString("O"),
-                End = incident.Window.To.ToString("O")
-            },
-            Services = incident.Services,
-            EventCount = events.Count,
-            AnomalyCount = events.Count(e => e.Anomaly == true),
-            DiscoveredBy = incident.DiscoveredBy,
-            Severity = incident.Severity,
-            Notes = incident.Notes,
-            CreatedAt = incident.CreatedAt,
-            UpdatedAt = incident.UpdatedAt,
-            Ai = incident.Ai,
-            Timeline = events.Select(ToTimelineEventDto).ToList()
-        };
+        return await BuildResponseAsync(incident, cancellationToken);
     }
 
     public async Task<IncidentEventsResult?> GetEventsForIncidentAsync(
@@ -288,6 +263,91 @@ public class ReconstructionService(
             Events = result.Select(ToEventDetail).ToList()
         };
     }
+
+    public async Task<IReadOnlyList<IncidentSummaryDto>> ListIncidentsAsync(
+        CancellationToken cancellationToken = default)
+    {
+        var incidents = await incidentRepository.GetAllAsync(cancellationToken);
+        return incidents.Select(ToSummaryDto).ToList();
+    }
+
+    // Known, accepted MVP gap (see dev_notes.md item AE): this read-modify-write full-document
+    // replace has no version/optimistic-concurrency check, and races with ReconstructAsync's
+    // own read-modify-write on the same document. A concurrent PATCH and window-update
+    // reconstruct on the same incidentId can silently drop whichever write lands second, with
+    // no error to either caller. Left unfixed at MVP given the single-user/localhost-only
+    // deployment scope.
+    public async Task<ReconstructResponse?> PatchIncidentAsync(
+        string incidentId, PatchIncidentRequest request, CancellationToken cancellationToken = default)
+    {
+        var existing = await incidentRepository.GetByIncidentIdAsync(incidentId, cancellationToken);
+        if (existing is null) return null;
+
+        existing.DiscoveredBy = request.DiscoveredBy ?? existing.DiscoveredBy;
+        existing.Severity = request.Severity ?? existing.Severity;
+        existing.Notes = request.Notes ?? existing.Notes;
+        existing.UpdatedAt = DateTime.UtcNow;
+
+        await incidentRepository.UpsertAsync(existing, cancellationToken);
+
+        return await BuildResponseAsync(existing, cancellationToken);
+    }
+
+    public Task<bool> DeleteIncidentAsync(string incidentId, CancellationToken cancellationToken = default) =>
+        incidentRepository.DeleteAsync(incidentId, cancellationToken);
+
+    // Shared by GetIncidentAsync and PatchIncidentAsync — both return the same
+    // ReconstructResponse shape re-assembled from the incident's current (stored) window,
+    // re-querying events fresh rather than trusting any cached timeline. ReconstructAsync
+    // does not use this: it already holds the events it fetched before the AI gate ran and
+    // would otherwise pay for a duplicate query.
+    private async Task<ReconstructResponse> BuildResponseAsync(Incident incident, CancellationToken cancellationToken)
+    {
+        var services = incident.Services.Count > 0 ? (IReadOnlyList<string>)incident.Services : null;
+        var events = await eventQueryRepository.GetByWindowAsync(
+            incident.Window.From,
+            incident.Window.To,
+            services,
+            cancellationToken);
+
+        return new ReconstructResponse
+        {
+            IncidentId = incident.IncidentId,
+            Window = new ReconstructWindowDto
+            {
+                Start = incident.Window.From.ToString("O"),
+                End = incident.Window.To.ToString("O")
+            },
+            Services = incident.Services,
+            EventCount = events.Count,
+            AnomalyCount = events.Count(e => e.Anomaly == true),
+            DiscoveredBy = incident.DiscoveredBy,
+            Severity = incident.Severity,
+            Notes = incident.Notes,
+            CreatedAt = incident.CreatedAt,
+            UpdatedAt = incident.UpdatedAt,
+            Ai = incident.Ai,
+            Timeline = events.Select(ToTimelineEventDto).ToList()
+        };
+    }
+
+    private static IncidentSummaryDto ToSummaryDto(Incident incident) => new()
+    {
+        IncidentId = incident.IncidentId,
+        Window = new ReconstructWindowDto
+        {
+            Start = incident.Window.From.ToString("O"),
+            End = incident.Window.To.ToString("O")
+        },
+        Services = incident.Services,
+        EventCount = incident.EventCount,
+        AnomalyCount = incident.AnomalyCount,
+        Severity = incident.Severity,
+        DiscoveredBy = incident.DiscoveredBy,
+        CreatedAt = incident.CreatedAt,
+        UpdatedAt = incident.UpdatedAt,
+        AiMode = incident.Ai?.Mode
+    };
 
     private static DateTime ParseUtc(string value)
     {
