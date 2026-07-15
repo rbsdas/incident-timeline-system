@@ -22,4 +22,19 @@ public class MongoIncidentRepository(IMongoDatabase database, IOptions<MongoDbSe
             .Find(Builders<Incident>.Filter.Eq(i => i.IncidentId, incidentId))
             .FirstOrDefaultAsync(cancellationToken);
     }
+
+    public async Task<IReadOnlyList<Incident>> GetAllAsync(CancellationToken cancellationToken = default)
+    {
+        return await Collection
+            .Find(FilterDefinition<Incident>.Empty)
+            .SortByDescending(i => i.UpdatedAt)
+            .ToListAsync(cancellationToken);
+    }
+
+    public async Task<bool> DeleteAsync(string incidentId, CancellationToken cancellationToken = default)
+    {
+        var filter = Builders<Incident>.Filter.Eq(i => i.IncidentId, incidentId);
+        var result = await Collection.DeleteOneAsync(filter, cancellationToken);
+        return result.DeletedCount > 0;
+    }
 }

@@ -413,8 +413,10 @@
     text-align: center;
   }
 
-  .method.post { background: rgba(121,192,255,0.15); color: var(--mvp); border: 1px solid rgba(121,192,255,0.3); }
-  .method.get  { background: rgba(86,211,100,0.15);  color: var(--poc); border: 1px solid rgba(86,211,100,0.3); }
+  .method.post   { background: rgba(121,192,255,0.15); color: var(--mvp);     border: 1px solid rgba(121,192,255,0.3); }
+  .method.get    { background: rgba(86,211,100,0.15);  color: var(--poc);     border: 1px solid rgba(86,211,100,0.3); }
+  .method.patch  { background: rgba(227,179,65,0.15);  color: var(--accent4); border: 1px solid rgba(227,179,65,0.3); }
+  .method.delete { background: rgba(247,129,102,0.15); color: var(--accent);  border: 1px solid rgba(247,129,102,0.3); }
 
   .endpoint-path {
     font-family: 'JetBrains Mono', monospace;
@@ -792,7 +794,7 @@
         <span class="section-number">09</span>
         <h2>REST API</h2>
       </div>
-      <p>Four endpoints at POC. One additional endpoint added at MVP+.</p>
+      <p>Four endpoints at POC. Four additional endpoints added at MVP+.</p>
       <div class="endpoint-list">
         <div class="endpoint">
           <span class="method post">POST</span>
@@ -808,9 +810,27 @@
         </div>
         <div class="endpoint">
           <span class="method get">GET</span>
+          <span class="endpoint-path">/incidents</span>
+          <span class="endpoint-desc">List every incident as a lean summary — no pagination, no per-incident timeline re-query</span>
+          <span class="badge badge-mvp endpoint-stage">MVP</span>
+        </div>
+        <div class="endpoint">
+          <span class="method get">GET</span>
           <span class="endpoint-path">/incidents/{id}</span>
           <span class="endpoint-desc">Retrieve stored incident record with timeline assembled at query time</span>
           <span class="badge badge-poc endpoint-stage">POC</span>
+        </div>
+        <div class="endpoint">
+          <span class="method patch">PATCH</span>
+          <span class="endpoint-path">/incidents/{id}</span>
+          <span class="endpoint-desc">Metadata-only update — severity, notes, discoveredBy. Window/services stay reconstruct-only</span>
+          <span class="badge badge-mvp endpoint-stage">MVP</span>
+        </div>
+        <div class="endpoint">
+          <span class="method delete">DELETE</span>
+          <span class="endpoint-path">/incidents/{id}</span>
+          <span class="endpoint-desc">Hard-delete an incident record — events collection is never touched</span>
+          <span class="badge badge-mvp endpoint-stage">MVP</span>
         </div>
         <div class="endpoint">
           <span class="method get">GET</span>

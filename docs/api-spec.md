@@ -204,7 +204,7 @@ Reconstruction and persistence are one atomic operation.
 |-------|------|-------|
 | `incidentId` | string | Stable identifier. Generated on creation, unchanged on update. |
 | `window` | object | The window used for this reconstruction |
-| `services` | string[] | Services included. Null if no filter was applied. |
+| `services` | string[] | Services included. `[]` (empty array, never `null`) when no filter was applied. |
 | `eventCount` | int | Total events in timeline. Computed at reconstruction time and cached on the incident record. |
 | `anomalyCount` | int | Count of events with `anomaly: true`. Cached alongside `eventCount`. |
 | `discoveredBy` | string | From request metadata |
@@ -324,7 +324,56 @@ ID at Scaling Phase 1 once past incidents are actually written into Qdrant (Feat
 
 ---
 
-### 3. Get incident record
+### 3. List incidents
+
+```
+GET /incidents
+```
+
+Returns a lean summary of every stored incident — not the full response shape `POST /incidents/reconstruct`/`GET /incidents/{incidentId}` return. No per-incident re-query of the events collection: `eventCount`/`anomalyCount` come straight from the incident document's own cached values. No pagination at MVP — the full list is returned every time, sorted by `updatedAt` descending. Returns `200` with an empty array (`[]`) when there are no incidents — never a `404`.
+
+#### Response `200 OK`
+
+```json
+[
+  {
+    "incidentId": "inc-2024-03-15-001",
+    "window": {
+      "start": "2024-03-15T14:00:00Z",
+      "end":   "2024-03-15T14:25:00Z"
+    },
+    "services": ["payment-api", "order-processor"],
+    "eventCount": 32,
+    "anomalyCount": 13,
+    "severity": "high",
+    "discoveredBy": "dan@company.com",
+    "createdAt": "2024-03-15T14:32:00Z",
+    "updatedAt": "2024-03-15T14:32:00Z",
+    "aiMode": "confident"
+  }
+]
+```
+
+#### Response fields
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `incidentId` | string | Stable identifier |
+| `window` | object | The incident's current window |
+| `services` | string[] | Services included. `[]` (empty array, never `null`) when no filter was applied. |
+| `eventCount` | int | Cached on the incident record — not re-derived from the events collection for this endpoint |
+| `anomalyCount` | int | Cached alongside `eventCount` |
+| `severity` | string \| null | Metadata |
+| `discoveredBy` | string \| null | Metadata |
+| `createdAt` | string (UTC) | Timestamp of first reconstruction |
+| `updatedAt` | string (UTC) | Timestamp of most recent reconstruction or metadata update |
+| `aiMode` | string \| null | Just the `ai.mode` value (`confident`\|`humble`\|`unavailable`) — `null` when the AI layer was never invoked for this incident. Same null-means-never-invoked contract as the full `ai` object elsewhere. |
+
+**Deliberately omitted from this shape:** `notes` (can be long free text — fetch the full value via `GET /incidents/{incidentId}`) and the full `ai` object (`summary`, `rootCauseHypotheses`, `referenceIncidents`, etc. — fetch via `GET /incidents/{incidentId}` if needed). This is not an oversight; it keeps the list endpoint cheap for day-one usability.
+
+---
+
+### 4. Get incident record
 
 ```
 GET /incidents/{incidentId}
@@ -340,7 +389,71 @@ Returns the stored incident record with the timeline assembled at query time fro
 
 ---
 
-### 4. Get incident events (full detail)
+### 5. Update incident metadata
+
+```
+PATCH /incidents/{incidentId}
+```
+
+Metadata-only update — only `severity`, `notes`, and `discoveredBy` are patchable. `window` and `services` remain reconstruct-only (use `POST /incidents/reconstruct` to change them). A `null`/absent field in the request body means "leave unchanged," not "clear the field to null" — see the caveat below. Response shape is identical to `GET /incidents/{incidentId}` — the timeline is re-assembled from the current (unchanged) window at response time, and the AI service is never re-invoked (the stored `ai` value is carried over unchanged).
+
+#### Request body
+
+```json
+{
+  "severity": "high",
+  "notes": "Escalated to on-call after third alert.",
+  "discoveredBy": "dan@company.com"
+}
+```
+
+#### Request fields
+
+| Field | Type | Required | Notes |
+|-------|------|----------|-------|
+| `severity` | string | ❌ | Metadata — e.g. `low`, `medium`, `high`, `critical`. Omit/`null` to leave unchanged. |
+| `notes` | string | ❌ | Metadata — free text. Omit/`null` to leave unchanged. |
+| `discoveredBy` | string | ❌ | Metadata — who discovered/is investigating. Omit/`null` to leave unchanged. |
+
+All three fields are optional and independently mergeable — a request with only `severity` set leaves `notes`/`discoveredBy` untouched. A request with none of the three set still succeeds (`200`) and still bumps `updatedAt` — it's treated as a normal, no-op mutation, not an error.
+
+**Known MVP limitation — no explicit null-clear:** because `null`/absent both mean "leave unchanged," there is currently no way to explicitly clear one of these three fields back to `null` via this endpoint or via `POST /incidents/reconstruct`. Send `""` (empty string) instead — this stores a real empty string (a cosmetic clear), not a removed field, since it's a non-null value and therefore passes the merge check. See `dev_notes.md` item **P** for why proper explicit-clear semantics (JSON-Patch-style, or a presence-tracking wrapper type) were deferred rather than built now.
+
+#### Response `200 OK`
+
+Same shape as `GET /incidents/{incidentId}` (see §4) — full incident record with `severity`/`notes`/`discoveredBy` reflecting the merged, persisted values (not the raw request).
+
+#### Error responses
+
+| Status | Condition |
+|--------|-----------|
+| `404` | Incident not found |
+
+---
+
+### 6. Delete incident
+
+```
+DELETE /incidents/{incidentId}
+```
+
+Hard-deletes the incident document. Only the `incidents`-collection record is removed — the `events` collection is never touched, since events are immutable and were never tagged with `incidentId` in the first place. The underlying events remain queryable; they're just no longer grouped under that incident record until a fresh `POST /incidents/reconstruct` re-groups them (under a newly generated `incidentId` — the deleted one is unrecoverable, along with any `severity`/`notes`/`discoveredBy` metadata it carried).
+
+No soft-delete — this is irreversible.
+
+#### Response `204 No Content`
+
+Empty body on success.
+
+#### Error responses
+
+| Status | Condition |
+|--------|-----------|
+| `404` | Incident not found |
+
+---
+
+### 7. Get incident events (full detail)
 
 ```
 GET /incidents/{incidentId}/events
@@ -415,7 +528,7 @@ Both filters can be combined: `?type=error&anomaly=true`
 
 ---
 
-### 5. Reconstruct incident timeline — pull from connector (MVP+)
+### 8. Reconstruct incident timeline — pull from connector (MVP+)
 
 ```
 POST /incidents/reconstruct/pull
@@ -491,3 +604,5 @@ Same response shape as `POST /incidents/reconstruct`. The caller cannot distingu
 - `GET /incidents/{id}` and `POST /incidents/reconstruct` return the same response shape. This is intentional — clients can re-display a stored incident without calling reconstruct again.
 - `POST /incidents/reconstruct` (push) and `POST /incidents/reconstruct/pull` return the same response shape. The caller cannot distinguish ingestion mode from the response.
 - The `connector.type` field on the pull endpoint maps directly to an `IEventSourceConnector` implementation resolved at runtime. Adding a new connector type requires no endpoint changes.
+- `PATCH /incidents/{incidentId}`'s `null`/absent fields mean "leave unchanged," not "clear the field" — the same limitation was retrofitted onto `POST /incidents/reconstruct`'s update path for `severity`/`notes`/`discoveredBy`. There is currently no way to explicitly clear one of these fields to `null` via either endpoint; send `""` as a workaround. See `dev_notes.md` item **P**.
+- `PATCH /incidents/{incidentId}` and `POST /incidents/reconstruct`'s update path both do an unprotected read-modify-write against the incident document — there is no optimistic-concurrency check. A `PATCH` racing a concurrent window-update reconstruct call on the same `incidentId` can silently drop whichever write lands second. Documented, not fixed, at MVP — see `dev_notes.md` item **AE**.

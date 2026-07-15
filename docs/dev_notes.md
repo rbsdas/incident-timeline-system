@@ -30,7 +30,13 @@
   `AnthropicClient` instance; thread-safety is assumed (SDK presumed safe for concurrent use,
   similar to `HttpClient`) but not tested. Verify or add a concurrency test before this sees
   meaningful concurrent load.
-- [ ] **E** — Add `GET /incidents` list endpoint to spec (day-one usability).
+- [x] **E** — Add `GET /incidents` list endpoint to spec (day-one usability).
+  → resolved: returns a lean `IncidentSummaryDto[]` (`incidentId`, `window`,
+  `services`, `eventCount`, `anomalyCount`, `severity`, `discoveredBy`,
+  `createdAt`, `updatedAt`, `aiMode` — no `notes`, no timeline, no full `ai`
+  object). No per-incident events re-query — uses the incident document's own
+  cached `eventCount`/`anomalyCount`. No pagination at MVP; sorted by
+  `updatedAt` descending. See `design_document.md` §8, `api-spec.md`.
 - [x] **F** — Define LLM failure response: `ai: { "mode": "unavailable" }` not `ai: null`. → resolved: `ai.mode` is a 3-state enum (`confident`/`humble`/`unavailable`); see `design_document.md` §8.
 - [x] **G** — Add `eventId` to `triggerEvent` in the MVP `ai` response schema. → resolved, see `design_document.md` §8.
 - [x] **H** — Distinguish `ai: null` (not invoked) from `ai.mode: "unavailable"` (failed). → resolved together with F.
@@ -56,8 +62,68 @@
   hierarchy. Replaced an earlier fixup that had the controller catch a bare
   `System.FormatException`, which risked mis-reporting any unrelated `FormatException` in the
   call chain as "malformed pulled document."
-- [ ] **P** — Add `PATCH /incidents/{id}` for metadata-only updates (severity, notes, discoveredBy).
-- [ ] **Q** — Add `DELETE /incidents/{id}` to spec.
+- [x] **P** — Add `PATCH /incidents/{id}` for metadata-only updates (severity, notes, discoveredBy).
+  → resolved: `PatchIncidentAsync` merges only `severity`/`notes`/`discoveredBy` — `window`/
+  `services` remain reconstruct-only. A `null`/absent field in the request means "leave
+  unchanged," not "clear the field." **Known MVP gap:** there is no way to explicitly clear
+  a field back to `null` via either `PATCH` or `POST /incidents/reconstruct` — send `""`
+  (empty string) as a workaround; this stores a real empty string, not a removed field
+  (`[BsonIgnoreIfNull]` only suppresses true `null`). Solving this properly needs
+  JSON-Patch-style (RFC 6902) semantics or a presence-tracking wrapper type to distinguish
+  "field absent from the request body" from "field present with value null" — both are real
+  complexity additions deferred to a Scaling Phase 1 candidate rather than built now.
+  **Bug fixed alongside this item:** `ReconstructAsync`'s update path (used by both
+  `POST /incidents/reconstruct` and `/reconstruct/pull`) previously overwrote
+  `discoveredBy`/`severity`/`notes` unconditionally from the request — even to `null` when a
+  window-only update omitted them — silently wiping any value a `PATCH` had set. Fixed to the
+  same null-coalescing merge rule PATCH uses (`request.X ?? existing?.X`). A second, related
+  bug was fixed in the same change: the reconstruct response echoed raw `request.*` values
+  instead of the persisted, merged `incident.*` values. See `design_document.md` §6,
+  `api-spec.md`.
+- [x] **Q** — Add `DELETE /incidents/{id}` to spec.
+  → resolved: hard delete of the `incidents`-collection document only — never touches the
+  `events` collection (events are immutable and never tagged with `incidentId`, so nothing
+  cascades; the underlying events remain queryable, just no longer grouped under that
+  incident record). `204` on success, `404` if not found. No soft-delete/tombstone. See
+  `design_document.md` §6, `api-spec.md`.
+- [ ] **AE** — `PatchIncidentAsync` (item P) and `ReconstructAsync`'s update path both do
+  read→mutate→full-document `ReplaceOneAsync` on the same `Incident` document keyed by
+  `IncidentId`, with no version/optimistic-concurrency check. Two concurrent calls on the
+  same incident — e.g. a `PATCH` setting `severity` racing a `POST /incidents/reconstruct`
+  that's widening the window, an ordinary co-occurrence during live investigation, not a
+  contrived edge case — can silently drop whichever write lands second, with no error
+  surfaced to either caller.
+
+  **Concrete failure sequence:** incident `inc-1` starts as `{ window: 14:00-14:20,
+  severity: null }`. T1: engineer A calls `PATCH { severity: "high" }` — `PatchIncidentAsync`
+  reads the document (`severity: null`). T2: before A's write lands, engineer B calls
+  `POST /incidents/reconstruct { incidentId: "inc-1", window: 14:00-14:30 }` (no `severity`
+  in the body) — `ReconstructAsync` reads the *same* starting document (`severity: null`).
+  T3: A's write completes — `{ window: 14:00-14:20 (unchanged), severity: "high" }`; A gets
+  `200 OK`, correctly reflecting what A just wrote. T4: B's write completes (reconstruct is
+  slower — event re-query, sanitization, and if the dual-mode gate passes, a live Anthropic
+  call, so this can take seconds) — B's `Incident` was built from its T2 snapshot, so
+  `Severity = request.Severity ?? existing?.Severity` resolves to `null ?? null → null`;
+  writes `{ window: 14:00-14:30 (B's new window), severity: null }`. Result: `severity:
+  "high"` is silently gone, even though B never mentioned `severity` — no error, no
+  conflict signal to either caller.
+
+  **Why this is new exposure, not a pre-existing risk being carried forward:** before item P,
+  `ReconstructAsync` was the only writer of an `Incident` document, so this race could only
+  occur between two concurrent reconstruct calls on the same `incidentId` — an unusual,
+  narrow scenario (accidental double-submit or a buggy automated caller). `PATCH`'s entire
+  purpose — annotating severity/notes while an incident is actively being investigated —
+  makes it ordinary, expected workflow for a `PATCH` and a window-widening reconstruct on the
+  same incident to happen close together in time. This turns a narrow edge case between two
+  copies of the same operation into an everyday collision surface between two different,
+  commonly-co-occurring operations.
+
+  **Decision (documented, not fixed, at MVP):** left unprotected given MVP's
+  single-user/localhost-only deployment scope (Parked Item 4) — real concurrent
+  multi-engineer collisions on the same incident are still uncommon at this stage, and a fix
+  (e.g. a version/`UpdatedAt` filter on `ReplaceOneAsync`, failing/retrying on mismatch) is
+  real scope beyond this item. Revisit if/when multi-user access becomes a real requirement
+  (see Parked Item 4's JWT trigger, which is the same "multi-user" inflection point).
 - [x] **R** — Add explicit PII disclaimer to API docs: sanitization is best-effort, not guaranteed.
   → resolved: added to `api-spec.md`'s "Notes for implementation" alongside the `ISanitizationService`
   implementation itself (item **9** — see Parked Item 10 for the full category scope decision).

@@ -295,13 +295,27 @@ identity for an incident. An engineer will widen or shift the window as they
 investigate — that is the same incident, not a new one. Providing an existing
 `incidentId` on a reconstruct call updates the record rather than creating a
 new one. Reconstruction and persistence are one atomic operation — splitting
-them creates a race condition where a stale record could be saved.
+them creates a race condition where a stale record could be saved. This
+atomicity is per-call only, not cross-call: `PATCH /incidents/{id}` is a
+second writer of the same document, and a `PATCH` racing a concurrent
+window-update reconstruct on the same `incidentId` can silently drop
+whichever write lands second — no version/optimistic-concurrency check
+exists to prevent it. Documented, not fixed, at MVP — see `dev_notes.md`
+item **AE** and `api-spec.md`'s implementation notes.
 
 **Key design decision — event-to-incident relationship:** `GET /incidents/{id}/events`
 works by loading the incident document, reading its current `window` and
 `services`, and querying the events collection with those parameters. It does
 not use a stored timeline. It always reflects the current window, even after
 a window update.
+
+**Deletion:** `DELETE /incidents/{id}` hard-deletes the entire incident
+document — no soft-delete/tombstone field. This only removes the
+`incidents`-collection record; the `events` collection is never touched,
+since events are immutable and never tagged with `incidentId` in the first
+place. The underlying events remain queryable — they're just no longer
+grouped under that incident record until a fresh `POST /incidents/reconstruct`
+re-groups them (under a new `incidentId` — the old one is unrecoverable).
 
 ---
 
@@ -340,7 +354,10 @@ http://localhost:5000
 |--------|------|---------|-------|
 | `POST` | `/events/ingest` | Push batch of events | POC |
 | `POST` | `/incidents/reconstruct` | Reconstruct from pushed events | POC |
+| `GET` | `/incidents` | List all incidents (lean summary) | MVP |
 | `GET` | `/incidents/{id}` | Retrieve stored incident | POC |
+| `PATCH` | `/incidents/{id}` | Update severity/notes/discoveredBy | MVP |
+| `DELETE` | `/incidents/{id}` | Hard-delete an incident | MVP |
 | `GET` | `/incidents/{id}/events` | Full event detail with filters | POC |
 | `POST` | `/incidents/reconstruct/pull` | Reconstruct via pull connector | MVP+ |
 
@@ -423,11 +440,81 @@ http://localhost:5000
 
 ---
 
+### GET /incidents
+
+Returns a lean summary of every stored incident — not the full
+`ReconstructResponse`/timeline shape. No per-incident events re-query: uses
+the incident document's own cached `eventCount`/`anomalyCount`. Sorted by
+`updatedAt` descending. No pagination at MVP — always returns the full list
+(`[]` when there are no incidents, never a 404).
+
+```json
+// Response 200
+[
+  {
+    "incidentId": "inc-001",
+    "window": { "start": "...", "end": "..." },
+    "services": ["payment-api"],
+    "eventCount": 18,
+    "anomalyCount": 9,
+    "severity": "high",
+    "discoveredBy": "dan@company.com",
+    "createdAt": "...",
+    "updatedAt": "...",
+    "aiMode": "confident"
+  }
+]
+```
+
+`notes` is deliberately omitted from this shape (it can be long free text —
+fetch the full value via `GET /incidents/{id}`). `aiMode` is just the mode
+string, not the full `ai` object — `null` when the AI layer was never
+invoked, same null-means-never-invoked contract as `ai` elsewhere.
+
+---
+
 ### GET /incidents/{incidentId}
 
 Returns the full stored incident record with timeline assembled at query time.
 Same response shape as `POST /incidents/reconstruct`. No re-reconstruction —
 returns stored metadata with timeline assembled fresh from the events collection.
+
+---
+
+### PATCH /incidents/{incidentId}
+
+Metadata-only update — only `severity`, `notes`, and `discoveredBy` are
+patchable. `window`/`services` remain reconstruct-only. A `null`/absent field
+in the request body means "leave unchanged," not "clear the field" — there is
+currently no way to explicitly clear one of these fields back to `null` via
+either this endpoint or `POST /incidents/reconstruct`; send `""` as a
+workaround (see `dev_notes.md` item **P** for why this wasn't solved
+properly at MVP). Response shape is identical to `GET /incidents/{incidentId}`
+— the timeline is re-assembled from the current (unchanged) window, and the
+AI service is never re-invoked.
+
+```json
+// Request
+{
+  "severity": "high",
+  "notes": "Escalated to on-call.",
+  "discoveredBy": "dan@company.com"
+}
+```
+
+Error responses: `404` if `incidentId` is not found.
+
+---
+
+### DELETE /incidents/{incidentId}
+
+Hard-deletes the incident document. `204 No Content` on success, `404` if
+`incidentId` is not found. Only the `incidents`-collection record is
+removed — the `events` collection is never touched, since events are
+immutable and never tagged with `incidentId`. The underlying events remain
+queryable; they're just no longer grouped under that incident record. No
+soft-delete — this is irreversible, and any `severity`/`notes`/`discoveredBy`
+metadata is lost along with the record.
 
 ---
 

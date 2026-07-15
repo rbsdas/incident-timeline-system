@@ -3,6 +3,7 @@ WORKDIR /repo
 
 COPY IncidentTimeline.slnx ./
 COPY src/IncidentTimeline.Core/IncidentTimeline.Core.csproj src/IncidentTimeline.Core/
+COPY src/IncidentTimeline.Connectors/IncidentTimeline.Connectors.csproj src/IncidentTimeline.Connectors/
 COPY src/IncidentTimeline.Ingestion/IncidentTimeline.Ingestion.csproj src/IncidentTimeline.Ingestion/
 COPY src/IncidentTimeline.Normalization/IncidentTimeline.Normalization.csproj src/IncidentTimeline.Normalization/
 COPY src/IncidentTimeline.Reconstruction/IncidentTimeline.Reconstruction.csproj src/IncidentTimeline.Reconstruction/
