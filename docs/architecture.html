@@ -845,6 +845,9 @@
           <span class="badge badge-mvp endpoint-stage">MVP+</span>
         </div>
       </div>
+      <div class="info-block warning" style="margin-top:1rem">
+        <p><strong>Authentication (MVP):</strong> every endpoint above sits behind a single shared API key gate — a custom ASP.NET Core <code>AuthenticationHandler</code> checks the <code>X-Api-Key</code> header on every request ahead of any controller logic. Scoped to localhost/single-machine deployment (no TLS); see <code>dev_notes.md</code> Parked Item 4.</p>
+      </div>
       <div class="info-block" style="margin-top:1rem">
         <p>The API response makes the boundary between deterministic and AI-generated fields explicit at MVP+. Consumers can display only the deterministic timeline and ignore the AI summary entirely — for example in a post-incident review context.</p>
       </div>

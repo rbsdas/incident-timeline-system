@@ -337,6 +337,37 @@
   assert "confirmed not anomalous" for an event that was simply never evaluated — not accurate for
   non-seed data. Resolved by correcting `api-spec.md` to `bool | null` rather than changing the
   code to match the (wrong) doc.
+- [ ] **AF** — Code review of Feature 13 (API key auth, `feat/api-key-auth`)
+  found two untested behaviors in `Program.cs`'s auth wiring: (1) the startup
+  fail-fast throw when `ApiKey:Key` is blank
+  (`throw new InvalidOperationException(...)`) has no test coverage; (2) the
+  real ASP.NET Core pipeline wiring — `AddAuthentication`/`AddScheme`,
+  `AddAuthorization`'s `FallbackPolicy`, and the
+  `UseAuthentication`→`UseAuthorization`→`MapControllers` ordering — is only
+  exercised indirectly: the one existing test
+  (`ApiKeyAuthenticationHandlerTests`) unit-tests `ApiKeyAuthenticationHandler`
+  in isolation via a hand-built `DefaultHttpContext`, and would still pass
+  even if the scheme name were mistyped or the middleware were ordered wrong.
+  Root cause: no test in this codebase has ever booted the real host — every
+  existing test instantiates the class under test directly with mocked
+  dependencies. **Recommended fix (not yet implemented):** a
+  `WebApplicationFactory<Program>` fixture with `IMongoDatabase` mocked (needed
+  regardless of which gap is targeted, since
+  `MongoDbIndexInitializer.InitializeAsync()` runs unconditionally at startup,
+  before the `ApiKey:Key` check) plus the controller-facing service interfaces
+  (`IReconstructionService`, `IPullReconstructionService`, `IIngestionService`)
+  mocked, so the real pipeline runs without touching a real database — stays a
+  unit test per this doc's non-negotiable no-real-database rule. Deliberately
+  not the shared `IncidentTimeline.IntegrationTests` harness, which
+  `mvp-sequencing.md` already defers until the File connector lands post-MVP.
+  Requires `public partial class Program { }` in `Program.cs` (new type, no
+  behavior change) and a new `Microsoft.AspNetCore.Mvc.Testing` package
+  reference in `IncidentTimeline.Api.Tests` — first use of
+  `WebApplicationFactory` in this repo, worth flagging explicitly for whoever
+  picks this up. Small, bounded scope on a security-relevant feature — a
+  reasonable candidate to close before MVP wrap-up if time allows; safe to
+  defer post-MVP otherwise, same tone as items **AA**/**AB** above — not a
+  merge blocker for Feature 13's PR.
 
 ### 🟢 Resolve before Scaling Phase 1
 - [ ] **K** — Define empty window response (200 + empty timeline, incident record still created).
@@ -381,9 +412,15 @@
 ---
 
 ### 4. Authentication Evolution
-**Current decision:** API key via `X-Api-Key` header, value from environment config. MVP scope.
+**Current decision:** API key via `X-Api-Key` header, value from environment config. MVP scope. **Implemented** (Feature 13) as a custom `ApiKeyAuthenticationHandler` (`AuthenticationHandler<ApiKeyAuthenticationSchemeOptions>`) registered via `AddAuthentication`/`AddScheme`, gated globally via `AddAuthorization`'s `FallbackPolicy` rather than per-controller `[Authorize]` attributes — every current and future endpoint is covered by default with nothing to remember per action.
 **Do NOT implement JWT early** — no multi-user requirement at MVP (YAGNI).
-**Upgrade path:** ASP.NET Core auth pipeline — JWT is additive, not a rewrite, when multi-user access is a real requirement.
+**Upgrade path:** ASP.NET Core auth pipeline — JWT is additive, not a rewrite, when multi-user access is a real requirement. Confirmed by the implementation: the `FallbackPolicy` scheme name is the only thing a second scheme needs to slot in alongside.
+
+**Implementation decisions made when Feature 13 was picked up, not fully specified by this doc or `design_document.md`/`api-spec.md` beforehand:**
+- **Fail fast at startup** if `ApiKey:Key` is unconfigured (blank) — throws `InvalidOperationException` rather than warning and continuing (the pattern used for `Anthropic:ApiKey`). Deliberately different from the Anthropic case: a blank Anthropic key has a safe degraded mode (`AIMode.Unavailable`), but a blank auth key has no safe degraded mode — silently disabling the gate is worse than refusing to start.
+- **Swagger stays open** in Development — `UseSwagger`/`UseSwaggerUI` keep their existing position before `UseAuthentication`/`UseAuthorization` in the pipeline, so Development-only doc browsing isn't gated. Swagger is unreachable outside Development regardless.
+- **401 response body** matches this API's existing error-shape convention (`{ "error": "..." }`) rather than RFC 7807 ProblemDetails, consistent with every other error response in this API.
+- **Key comparison** uses `CryptographicOperations.FixedTimeEquals` rather than a plain string comparison, defending against a timing side-channel on the key check itself. Outside what this section's stated threat model (passive sniffing) discusses, but kept deliberately: it's a same-shape swap for `==` at a single call site — no new config, no new public surface — so the near-zero cost outweighs it being technically broader than the documented threat model.
 
 **Deployment scope constraint (added 2026-07-06):** An API key sent over
 plaintext HTTP is a plaintext bearer credential — it's only as safe as the
@@ -682,7 +719,7 @@ All conditions must be met for confident mode. Any failure → humble mode.
 | Stage | Focus | Duration |
 |-------|-------|----------|
 | POC | Ingest → normalize → reconstruct → REST API. 2 sources. No AI, no auth. | 2 weeks |
-| MVP | Pull connector (MongoDB, architecture-proof demo via a separate hand-seeded instance), AI layer (Sonnet 5, static context retriever — implemented, Feature 10b), dual-mode gate — implemented, Feature 11, sanitization, API key auth. File connector and queue source deferred post-MVP. | 2 weeks |
+| MVP | Pull connector (MongoDB, architecture-proof demo via a separate hand-seeded instance), AI layer (Sonnet 5, static context retriever — implemented, Feature 10b), dual-mode gate — implemented, Feature 11, sanitization, API key auth — implemented, Feature 13. File connector and queue source deferred post-MVP. | 2 weeks |
 | Post-MVP (immediately following) | File/directory connector + real mapping-profile layer, then RAG (Qdrant/embeddings swapped into the existing `IIncidentContextRetriever` seam) — prioritized ahead of rule-based anomaly detection and the React dashboard as the more differentiating capability. | TBD |
 | Scaling 1 | Remaining items: rule-based anomaly detection, React dashboard | 2 weeks |
 | Scaling 2+ | Python microservice extraction, fine-tuned model, Azure deployment | TBD |
