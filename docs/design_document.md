@@ -75,7 +75,7 @@ in the API response and can be ignored entirely.
 | Vector DB | Qdrant (Docker) | Free, self-hosted — Scaling Phase 1 |
 | AI provider | Anthropic SDK behind `IIncidentAIService` | Dev velocity, large context window, swappable |
 | Deployment | Docker / docker-compose | Self-hosted, no vendor lock-in |
-| Auth | API key (`X-Api-Key`) at MVP | YAGNI on JWT until multi-user needed |
+| Auth | API key (`X-Api-Key`) at MVP | YAGNI on JWT until multi-user needed. Implemented as a custom ASP.NET Core `AuthenticationHandler` scheme behind `AddAuthentication`/`AddAuthorization`'s `FallbackPolicy` (not a hand-rolled middleware or per-controller `[Authorize]`), so JWT support is additive — a second scheme — rather than a rewrite. |
 | Deployment scope — MVP | Localhost / single-machine only, no TLS | API key over plaintext HTTP is only safe with zero network transmission; see `dev_notes.md` §4 for the TLS upgrade trigger |
 | Frontend | React — Scaling Phase 1 | More marketable than Blazor |
 | LLM call location | .NET at POC/MVP | Extract to Python microservice at Scaling Phase 2 |
@@ -850,7 +850,7 @@ Goal: production-ready and genuinely useful.
 | 10b | `IIncidentContextRetriever` — static curated context corpus | 0.5 |
 | 11 | Dual-mode AI behaviour — configurable signal quality evaluation (implemented) | 1.5 |
 | 12 | API response schema — deterministic/AI field separation, `mode` field (3-state incl. `unavailable`); includes window-update invariant test for pull-sourced incidents | 1 |
-| 13 | API key authentication — `X-Api-Key` header | 0.5 |
+| 13 | API key authentication — `X-Api-Key` header (implemented) | 0.5 |
 | — | Integration test harness scaffold (`IncidentTimeline.IntegrationTests` — docker-compose Mongo, base fixtures only; feature-level test cases are counted within each feature above, not here) | 0.5 |
 | — | Buffer | 2 |
 | — | **Total** | **11 + 2 = 13 days** |

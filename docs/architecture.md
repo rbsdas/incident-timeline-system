@@ -112,6 +112,8 @@ Four endpoints at POC, plus three MVP additions for incident lifecycle managemen
 
 **GET /incidents/{id}/events** — full event detail for an incident with optional `type` and `anomaly` filters.
 
+**Authentication (MVP)** — every endpoint above sits behind a single shared API key gate: a custom ASP.NET Core `AuthenticationHandler` checks the `X-Api-Key` header on every request via `AddAuthorization`'s `FallbackPolicy`, ahead of any controller logic. Scoped to localhost/single-machine deployment (no TLS); see `dev_notes.md` Parked Item 4.
+
 The API response makes the boundary between deterministic and AI-generated fields explicit (at MVP+). Consumers can choose to display only the deterministic timeline and ignore the AI summary — for example in a post-incident review context where AI-generated conclusions are not acceptable as evidence.
 
 ---

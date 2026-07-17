@@ -1,5 +1,7 @@
 using Anthropic;
 using IncidentTimeline.Api;
+using IncidentTimeline.Api.Authentication;
+using IncidentTimeline.Api.Configuration;
 using IncidentTimeline.Connectors.Mapping;
 using IncidentTimeline.Connectors.MongoDb;
 using IncidentTimeline.Connectors.Services;
@@ -15,6 +17,7 @@ using IncidentTimeline.Reconstruction.Repositories;
 using IncidentTimeline.Reconstruction.Services;
 using IncidentTimeline.Sanitization.Configuration;
 using IncidentTimeline.Sanitization.Services;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.Extensions.Options;
 using MongoDB.Driver;
 
@@ -102,6 +105,19 @@ builder.Services.AddSingleton<IIncidentRepository, MongoIncidentRepository>();
 builder.Services.AddSingleton<IReconstructionService, ReconstructionService>();
 builder.Services.AddSingleton<IPullReconstructionService, PullReconstructionService>();
 
+// API key authentication
+builder.Services.Configure<ApiKeySettings>(builder.Configuration.GetSection("ApiKey"));
+builder.Services
+    .AddAuthentication(ApiKeyAuthenticationDefaults.AuthenticationScheme)
+    .AddScheme<ApiKeyAuthenticationSchemeOptions, ApiKeyAuthenticationHandler>(
+        ApiKeyAuthenticationDefaults.AuthenticationScheme, _ => { });
+builder.Services.AddAuthorization(options =>
+{
+    options.FallbackPolicy = new AuthorizationPolicyBuilder(ApiKeyAuthenticationDefaults.AuthenticationScheme)
+        .RequireAuthenticatedUser()
+        .Build();
+});
+
 var app = builder.Build();
 
 app.UseExceptionHandler();
@@ -118,11 +134,23 @@ if (string.IsNullOrWhiteSpace(anthropicSettings.ApiKey))
     app.Logger.LogWarning("Anthropic:ApiKey is not configured — AI analysis will return AIMode.Unavailable for every reconstruct call.");
 }
 
+// Fatal, unlike the Anthropic check above: an unconfigured API key means the auth gate is
+// silently disabled, not degraded — there is no safe fallback mode for auth being off.
+var apiKeySettings = app.Services.GetRequiredService<IOptions<ApiKeySettings>>().Value;
+if (string.IsNullOrWhiteSpace(apiKeySettings.Key))
+{
+    throw new InvalidOperationException(
+        "ApiKey:Key must be configured (user-secrets in Development, ApiKey__Key env var otherwise) — the API cannot start without it.");
+}
+
 if (app.Environment.IsDevelopment())
 {
     app.UseSwagger();
     app.UseSwaggerUI();
 }
+
+app.UseAuthentication();
+app.UseAuthorization();
 
 app.MapControllers();
 

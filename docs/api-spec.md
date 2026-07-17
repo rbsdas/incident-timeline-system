@@ -12,6 +12,18 @@ http://localhost:5000
 
 ---
 
+## Authentication
+
+Every endpoint below requires an `X-Api-Key` header set to the configured shared API key. A request missing the header, or presenting an incorrect value, receives `401 Unauthorized` before any endpoint-specific validation runs:
+
+```json
+{ "error": "Missing or invalid API key." }
+```
+
+MVP scope is a single shared key, configured via `dotnet user-secrets` (Development) or the `ApiKey__Key` environment variable (other environments) — never in `appsettings.json`, same convention as `Anthropic:ApiKey`. See `dev_notes.md` Parked Item 4 for the localhost-only deployment scope this assumes and the JWT upgrade path for when multi-user access becomes a real requirement.
+
+---
+
 ## Endpoints
 
 ### 1. Ingest events
@@ -81,6 +93,7 @@ Deduplication happens at ingestion time. Before persisting each event, ingestion
 
 | Status | Condition |
 |--------|-----------|
+| `401` | Missing or invalid `X-Api-Key` header |
 | `400` | Missing required fields, unparseable timestamp, empty events array |
 | `422` | Unknown `source` value |
 | `413` | Batch exceeds the configured `maxItems` cap (default 1000, configurable) |
@@ -319,6 +332,7 @@ ID at Scaling Phase 1 once past incidents are actually written into Qdrant (Feat
 
 | Status | Condition |
 |--------|-----------|
+| `401` | Missing or invalid `X-Api-Key` header |
 | `400` | Missing window, unparseable timestamps, end before start |
 | `404` | `incidentId` provided but not found |
 
@@ -371,6 +385,12 @@ Returns a lean summary of every stored incident — not the full response shape 
 
 **Deliberately omitted from this shape:** `notes` (can be long free text — fetch the full value via `GET /incidents/{incidentId}`) and the full `ai` object (`summary`, `rootCauseHypotheses`, `referenceIncidents`, etc. — fetch via `GET /incidents/{incidentId}` if needed). This is not an oversight; it keeps the list endpoint cheap for day-one usability.
 
+#### Error responses
+
+| Status | Condition |
+|--------|-----------|
+| `401` | Missing or invalid `X-Api-Key` header |
+
 ---
 
 ### 4. Get incident record
@@ -385,6 +405,7 @@ Returns the stored incident record with the timeline assembled at query time fro
 
 | Status | Condition |
 |--------|-----------|
+| `401` | Missing or invalid `X-Api-Key` header |
 | `404` | Incident not found |
 
 ---
@@ -427,6 +448,7 @@ Same shape as `GET /incidents/{incidentId}` (see §4) — full incident record w
 
 | Status | Condition |
 |--------|-----------|
+| `401` | Missing or invalid `X-Api-Key` header |
 | `404` | Incident not found |
 
 ---
@@ -449,6 +471,7 @@ Empty body on success.
 
 | Status | Condition |
 |--------|-----------|
+| `401` | Missing or invalid `X-Api-Key` header |
 | `404` | Incident not found |
 
 ---
@@ -523,6 +546,7 @@ Both filters can be combined: `?type=error&anomaly=true`
 
 | Status | Condition |
 |--------|-----------|
+| `401` | Missing or invalid `X-Api-Key` header |
 | `404` | Incident not found |
 | `400` | Invalid `anomaly` value (not parseable as bool) |
 
@@ -582,6 +606,7 @@ Same response shape as `POST /incidents/reconstruct`. The caller cannot distingu
 
 | Status | Condition |
 |--------|-----------|
+| `401` | Missing or invalid `X-Api-Key` header |
 | `400` | Missing window, unparseable timestamps, end before start, unknown connector type, or a pulled event with an unparseable/missing timestamp |
 | `404` | `incidentId` provided but not found |
 | `422` | A pulled event has an unrecognized `source` value |
