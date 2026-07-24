@@ -28,6 +28,7 @@ services:
       MongoConnector__DatabaseName: incident_timeline
       MongoConnector__DefaultCollection: app-logs
       MongoConnector__TimeoutSeconds: "10"
+      Anthropic__ApiKey: ${ANTHROPIC_API_KEY}
     depends_on:
       - mongodb
 
