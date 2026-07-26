@@ -15,6 +15,9 @@ obj/
 ## Docker volumes
 mongo_data/
 
+## Local secrets
+.env
+
 ## OS
 .DS_Store
 Thumbs.db
