@@ -1,0 +1,23 @@
+name: CI
+
+on:
+  push:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Restore
+        run: dotnet restore IncidentTimeline.slnx
+
+      - name: Build
+        run: dotnet build IncidentTimeline.slnx --no-restore --configuration Release
+
+      - name: Test (unit tests only — integration tests need a live MongoDB)
+        run: dotnet test IncidentTimeline.slnx --no-build --configuration Release --filter "Category!=Integration"
