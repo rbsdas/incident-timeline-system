@@ -15,6 +15,17 @@ Submit a time window, get back a single ordered timeline. No more switching betw
 
 ## Run
 
+Create a `.env` file in the repo root first — the API won't start without it:
+
+```
+API_KEY=<any string you choose — required, the app won't start without it>
+ANTHROPIC_API_KEY=<your Anthropic key — optional, AI analysis returns "unavailable" without it>
+```
+
+`.env` is gitignored; never commit it. (Same convention documented in `CLAUDE.md`:
+`dotnet user-secrets` for local Development runs outside Docker, a `Section__Key` env
+var — here, `API_KEY`/`ANTHROPIC_API_KEY` via `.env` — everywhere else.)
+
 ```bash
 docker-compose up
 ```
@@ -30,6 +41,15 @@ docker-compose down
 
 ---
 
+## Authentication
+
+Every endpoint requires an `X-Api-Key` header — a request missing it, or presenting the
+wrong value, gets `401 Unauthorized`. The expected value is whatever you set `API_KEY`
+to in `.env` (Docker) or `ApiKey:Key` to via `dotnet user-secrets` (local Development
+outside Docker). All example commands below assume this header is set.
+
+---
+
 ## Load the seed dataset
 
 The seed dataset contains 32 realistic events across two services (`payment-api`, `order-processor`) representing a deployment-triggered incident: deploy at 14:03 → queue spike → cascading errors → downstream SLA breaches → recovery by 14:15.
@@ -39,6 +59,7 @@ The seed dataset contains 32 realistic events across two services (`payment-api`
 ```bash
 curl -X POST http://localhost:5000/events/ingest \
   -H "Content-Type: application/json" \
+  -H "X-Api-Key: <your API_KEY>" \
   -d "{\"events\": $(cat seed/seed_events.json)}"
 ```
 
@@ -55,6 +76,7 @@ Running the same command a second time will return `"ingested": 0, "duplicatesDr
 ```bash
 curl -X POST http://localhost:5000/incidents/reconstruct/pull \
   -H "Content-Type: application/json" \
+  -H "X-Api-Key: <your API_KEY>" \
   -d '{
     "window": { "start": "2024-03-15T14:00:00Z", "end": "2024-03-15T14:25:00Z" },
     "connector": { "type": "mongodb", "collection": "app-logs" }
@@ -68,6 +90,7 @@ curl -X POST http://localhost:5000/incidents/reconstruct/pull \
 ```bash
 curl -X POST http://localhost:5000/incidents/reconstruct \
   -H "Content-Type: application/json" \
+  -H "X-Api-Key: <your API_KEY>" \
   -d '{
     "window": {
       "start": "2024-03-15T14:00:00Z",
@@ -84,6 +107,7 @@ To narrow by service:
 ```bash
 curl -X POST http://localhost:5000/incidents/reconstruct \
   -H "Content-Type: application/json" \
+  -H "X-Api-Key: <your API_KEY>" \
   -d '{
     "incidentId": "inc-001",
     "window": {
@@ -101,20 +125,32 @@ curl -X POST http://localhost:5000/incidents/reconstruct \
 ```
 /
 ├── src/
-│   ├── IncidentTimeline.Api/           # ASP.NET Core entry point
-│   ├── IncidentTimeline.Ingestion/     # Ingestion endpoint, deduplication, DTOs
-│   ├── IncidentTimeline.Normalization/ # UTC normalization, source/type tagging
-│   └── IncidentTimeline.Reconstruction/# Timeline assembly, incident records
+│   ├── IncidentTimeline.Api/            # ASP.NET Core entry point, controllers, API key auth
+│   ├── IncidentTimeline.Core/           # Shared domain models (dependency-free)
+│   ├── IncidentTimeline.Connectors/     # IEventSourceConnector — pull-based event sources (MongoDB)
+│   ├── IncidentTimeline.Ingestion/      # Ingestion endpoint, deduplication, DTOs
+│   ├── IncidentTimeline.Normalization/  # UTC normalization, source/type tagging
+│   ├── IncidentTimeline.Reconstruction/ # Timeline assembly, incident records
+│   └── IncidentTimeline.Sanitization/   # PII scrubbing, Anthropic AI integration
 ├── tests/
+│   ├── IncidentTimeline.Api.Tests/
+│   ├── IncidentTimeline.Connectors.Tests/
 │   ├── IncidentTimeline.Ingestion.Tests/
 │   ├── IncidentTimeline.Normalization.Tests/
-│   └── IncidentTimeline.Reconstruction.Tests/
+│   ├── IncidentTimeline.Reconstruction.Tests/
+│   └── IncidentTimeline.Sanitization.Tests/
 ├── seed/
 │   └── seed_events.json                # 32-event POC incident scenario
+├── scripts/
+│   └── mongo-init.js                   # Loads the seed dataset into MongoDB on container start
 ├── docs/
 │   ├── design_document.md              # Architecture, schemas, API contract, build stages
 │   ├── api-spec.md                     # Full REST API specification
 │   └── dev_notes.md                    # Locked decisions and parked items
+├── .github/
+│   └── workflows/
+│       ├── ci.yml                      # dotnet build + test on every push
+│       └── deploy.yml                  # Deploy to the demo EC2 instance on merge to main
 ├── CLAUDE.md                           # Claude Code context
 ├── docker-compose.yml
 └── README.md
@@ -124,8 +160,41 @@ curl -X POST http://localhost:5000/incidents/reconstruct \
 
 ## Current stage
 
-**POC** — the ingestion → normalization → reconstruction → REST API pipeline.  
-No AI, no frontend, no auth at this stage. See `docs/design_document.md` for the full roadmap.
+The **POC** pipeline — ingestion → normalization → reconstruction → REST API — is
+complete. **MVP work is landing incrementally on top of it**:
+
+- API key authentication (`X-Api-Key` header, required on every endpoint)
+- Incident list/patch/delete endpoints, alongside reconstruct
+- `ISanitizationService` — full PII scrubbing (email, phone, IP, secrets/tokens) before
+  any data reaches an external service
+- `IIncidentAIService` — real Anthropic-backed incident analysis (Claude Sonnet 5),
+  never blocking reconstruction if the AI call is unavailable
+- `IIncidentContextRetriever` — a curated corpus of similar past incidents, injected
+  into the AI prompt
+
+Still no frontend. See `docs/design_document.md` for the full roadmap.
+
+---
+
+## Deployment & CI/CD
+
+Two GitHub Actions workflows automate testing and deployment:
+
+- **`.github/workflows/ci.yml`** — runs `dotnet build` + `dotnet test` on every push to
+  every branch. Excludes tests tagged `[Trait("Category", "Integration")]` (e.g. the
+  MongoDB connector's integration tests), since those need a live MongoDB instance this
+  workflow doesn't provision — matches the testing rule that unit tests must not depend
+  on a running database.
+- **`.github/workflows/deploy.yml`** — on merge to `main` (or manually via
+  `workflow_dispatch`), SSHes into a running instance and redeploys with
+  `git pull && docker compose up -d --build`.
+
+The instance this currently deploys to is the author's own personal AWS EC2 dev/demo
+instance — used for interview/portfolio purposes, not the product's actual deployment
+model. The real target for this product is **self-hosted at the customer's own site**
+(see `docs/product_brief.md`): organizations are generally reluctant to send log data
+containing PII to a third-party host, so production deployments are expected to run
+entirely inside the customer's own network via `docker-compose`, same as local dev.
 
 ---
 
