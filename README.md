@@ -187,7 +187,8 @@ Two GitHub Actions workflows automate testing and deployment:
   on a running database.
 - **`.github/workflows/deploy.yml`** — on merge to `main` (or manually via
   `workflow_dispatch`), SSHes into a running instance and redeploys with
-  `git pull && docker compose up -d --build`.
+  `git pull && docker compose up -d --build`. Skips doc-only changes (`**.md`,
+  `docs/**`) — nothing to redeploy for those.
 
 The instance this currently deploys to is the author's own personal AWS EC2 dev/demo
 instance — used for interview/portfolio purposes, not the product's actual deployment
