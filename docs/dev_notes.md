@@ -437,6 +437,75 @@ cert via Let's Encrypt) in front of the API. This is a deployment/infra
 change, not a code change — no application-layer work needed when the
 trigger hits.
 
+**EC2 audit and TLS/domain design review (added 2026-08-20, ahead of the 3rd-Party
+Readiness stage's Caddy/TLS item):**
+
+*EC2 deployment audit* — reviewed `.github/workflows/deploy.yml`, `docker-compose.yml`,
+and commit history for the live demo instance: two containers (`mongo:7.0`, `27017:27017`
+published, no auth; the API, `5000:8080` published), both `restart: unless-stopped`;
+deploy is GitHub Actions SSH-and-rebuild (`git pull && docker compose up -d --build`) on
+push to `main` or manual `workflow_dispatch`. This is the author's personal dev/demo/
+portfolio EC2 instance, explicitly not the product's real deployment model (see README) —
+the product ships self-hosted at the customer's own site via this same
+`docker-compose.yml`. Confirms the TLS trigger above is real and current, not stale: the
+API-key-over-plaintext-HTTP gap this section already describes is live on that instance
+today.
+
+*Pull-connector flow, re-confirmed against `api-spec.md` §8* (ahead of adding a second
+connector type): `POST /incidents/reconstruct/pull` takes a window
+(`window.start`/`window.end`, both required, not a single timestamp or "since last pull"
+cursor); `connector.type` is a per-request field, not an ambient server-side setting; it's
+a write operation — pulls, ingests (dedup included), reconstructs, sanitizes,
+conditionally calls the AI layer, and persists an incident record, never a stateless read;
+one response bundles both `timeline[]` and `ai` together.
+
+*Why TLS is needed, and how often:* "trusted network" is not a carve-out — a customer's
+own internal office LAN counts as cross-machine access, same as the open internet (per the
+deployment scope constraint above). So the trigger isn't a rare edge case: any engineer
+calling the API from a laptop, rather than from the host itself, hits it — the normal
+shape of real usage, not a corner case to defer.
+
+*Where a domain fits into Caddy's automatic HTTPS:* Caddy's Let's Encrypt automation needs
+a domain, not a bare IP. Two ACME challenge types matter — **HTTP-01** (server itself
+publicly reachable on port 80 at the domain's resolved address, at issuance time; fits the
+EC2 demo box, and any customer install with inbound reachability, with zero extra setup)
+and **DNS-01** (only needs the ability to publish a TXT record, no inbound reachability
+required; fits a client install with outbound internet + DNS control but no public inbound
+access, e.g. behind a corporate firewall). Airgapped customers are the one case neither
+challenge type covers — no internet path in or out means neither ACME flow can complete;
+would require Caddy's internal-CA mode plus manually distributing/trusting a root cert on
+every calling machine.
+
+**A real complexity DNS-01 introduces, not silently assumed solved:** Caddy's official
+Docker image only ships HTTP-01/TLS-ALPN-01 out of the box. DNS-01 requires a
+DNS-provider-specific ACME plugin (e.g. `caddy-dns/cloudflare`, `caddy-dns/route53`),
+meaning a custom Caddy image via `xcaddy` per provider — different customers using
+different DNS providers would each need their own build. So DNS-01 is not a single
+generic mechanism the way HTTP-01 is — it's a real per-customer customization point.
+**Decision:** build against HTTP-01 only for the 3rd-Party Readiness stage's Caddy/TLS
+item; DNS-01 stays a documented, deferred extension point, solved per-DNS-provider only if
+and when a real customer needs it.
+
+**MVP scope decision:** design assumption is that the customer network has outbound
+internet access and control of at least one domain (public-facing, or internal-only, as
+long as the host is reachable from wherever the ACME challenge validates from) — a low,
+realistic bar, distinct from "the server must be publicly reachable on the internet."
+**Explicitly out of scope, same treatment as the JWT/Azure deferrals above:**
+- Fully airgapped customers.
+- Customers with no domain/DNS control whatsoever.
+- DNS-01 support for customers without inbound reachability.
+
+**Local / pre-DNS testing strategy:** local dev on a developer's own machine is unaffected
+either way — `localhost:5000` is already within the safe auth scope above; Caddy should be
+optional there (e.g. a Compose profile/override), not forced into every `docker-compose up`.
+Testing a real deployment box before a domain is pointed at it: staged options, increasing
+fidelity — skip Caddy entirely (validates the deploy pipeline only) → Caddy's `tls internal`
+directive (self-signed via Caddy's own internal CA, works against a bare IP, no
+domain/internet needed, proves the reverse-proxy wiring itself) → a free wildcard-IP domain
+like `nip.io` (a real public domain with zero registration, exercises the actual Let's
+Encrypt HTTP-01 flow end-to-end — the closest dry run to the real client-install path) →
+the real domain.
+
 ---
 
 ### 5. Azure Deployment Support
