@@ -15,14 +15,27 @@ for how this stage ("3rd-Party Readiness") fits alongside POC/MVP/Post-MVP/Scali
 readiness — Seq, TLS, and the UI are. Included because the work is landing in the same
 pass, not because it's a blocker for the others.
 
+**v1 scope, per mentor direction (2026-08-21):** ship a working version of each item,
+defer the rest rather than gold-plating before the first release — build, ship, get
+feedback, iterate. Every item below has real scope cut to a v1; nothing is silently
+dropped — see `docs/mvp-3rdparty-readiness-design.md`'s **"For Later"** section for the
+full, per-item list of what's deferred (and, for the RAG bootstrap seed specifically,
+why it's questioned rather than just postponed).
+
 ## Items
 
-| Item | Depends on | Parallel group | Est. time | Status |
+| Item | Depends on | Parallel group | Est. time (v1, trimmed) | Status |
 |---|---|---|---|---|
-| Seq connector | none | 1 | TBD | Not started |
-| Caddy / TLS | none — includes its own placeholder `client/` scaffold, so it builds and is verifiable standalone without waiting on the React SPA | 2 | TBD | Not started |
-| React SPA | Caddy/TLS for the production same-origin path (no CORS code needed); can be developed standalone against `localhost:5000` in the meantime | 3 | TBD | Not started |
-| RAG (Qdrant + Voyage AI) | none | 3 | TBD | Not started |
+| Seq connector | none | 1 | ~0.7–0.8d | Not started |
+| Caddy / TLS | none — includes its own placeholder `client/` scaffold, so it builds and is verifiable standalone without waiting on the React SPA | 2 | ~1–1.5d | Not started |
+| React SPA | Caddy/TLS for the production same-origin path (no CORS code needed); can be developed standalone against `localhost:5000` in the meantime | 3 | ~2d | Not started |
+| RAG (Qdrant + Voyage AI) | none | 3 | ~3–3.3d | Not started |
+
+Estimates anchored against this project's own historical day-estimates
+(`design_document.md` §11) for comparable-complexity work, not a generic figure — treat as
+directional, add the ~20–25% buffer this project's own estimate tables already use
+elsewhere, and expect Seq/Caddy in particular to move once there's real contact with
+Seq's actual API and real DNS/cert behavior.
 
 **Sequencing:** Group 1 (Seq connector) first, per explicit request — fully independent of
 the other three. Group 2 (Caddy/TLS) next — a shared dependency for what follows (Caddy's

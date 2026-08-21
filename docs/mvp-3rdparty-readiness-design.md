@@ -60,17 +60,18 @@ collection for anything structured/custom.
   signals).
 - `anomaly` — always absent/`null` (Seq has no concept of this field; matches the
   ingestion contract's "optional, ignore if absent" rule already locked in `CLAUDE.md`).
-- `detail` ← Seq's `Exception` field, when present. **Never folded into `message`** —
-  matches the `message`-field convention (human-readable summary only, part of the dedup
-  index; see `dev_notes.md` items W/W.2) and the existing precedent of routing
-  stack-trace-shaped content to the separate `Detail` field.
+- `detail` — **v1 leaves this unset for Seq-pulled events.** Seq's `Exception` field could
+  map here later (never into `message`, per the `message`-field convention — see
+  `dev_notes.md` items W/W.2), but capturing it isn't needed for a working connector. See
+  "For Later" below.
 
-**Pagination — verify, don't assume:** Seq's Events API very likely caps/paginates results
-per call (most log-query APIs do, often defaulting to ~100 rows). Confirm the real page
-size against the target Seq instance before relying on a window-only pull for anything
-beyond small demo windows; if it does paginate, either page through it or explicitly log
-this as a `T`-style known limitation (same pattern as the Mongo connector's no-pagination
-gap) rather than silently truncating results.
+**Pagination — accepted known limitation for v1, not solved now:** Seq's Events API very
+likely caps/paginates results per call (most log-query APIs do, often defaulting to ~100
+rows). v1 assumes a single call returns everything in the window — document this
+immediately as a known limitation (same treatment as item T for the Mongo connector's
+no-pagination gap), rather than spending implementation time verifying/handling it before
+shipping a working connector. Confirm the real behavior against the target Seq instance
+once real usage surfaces whether it matters.
 
 **Simplification for this stage's scope ("doesn't have to be complete"):** query Seq by
 time window only (`fromUtc`/`toUtc`), then apply the `services` filter after mapping, in
@@ -96,24 +97,23 @@ builder.Services.AddKeyedSingleton<IEventSourceConnector, SeqEventSourceConnecto
 `connector.type: "seq"` in `POST /incidents/reconstruct/pull` — no controller change
 needed, confirmed by the existing keyed-DI resolver pattern.
 
-**docker-compose (local dev/integration testing only):** add a `seq` service
-(`datalust/seq`, `ACCEPT_EULA=Y`, no host port publish beyond what's needed for local
-testing) so integration tests and manual verification don't depend on an external Seq
-instance.
+**docker-compose (local dev/manual testing only):** add a `seq` service (`datalust/seq`,
+`ACCEPT_EULA=Y`, no host port publish beyond what's needed for local testing) so manual
+verification doesn't depend on an external Seq instance.
 
 **Tests** (`tests/IncidentTimeline.Connectors.Tests/`):
 - `SeqEventSourceConnectorTests.cs` — unit, mocked `ISeqApiClient`: level→type mapping,
   configurable service-property extraction (present/absent), client-side services
-  filtering, malformed JSON → `PulledDocumentFormatException`, `Exception` field →
-  `Detail` (never `Message`). Plus, matching the Mongo connector's own coverage bar:
-  connection failure → `ConnectorUnavailableException`, timeout within `TimeoutSeconds` →
-  `ConnectorTimeoutException`.
-- `SeqEventSourceConnectorIntegrationTests.cs` — `[Trait("Category","Integration")]`, real
-  HTTP against the compose `seq` service (or `SEQ_CONNECTOR_TEST_URL`/
-  `SEQ_CONNECTOR_TEST_API_KEY` env vars), mirroring
-  `MongoDbEventSourceConnectorIntegrationTests.cs`'s `IAsyncLifetime` seed/cleanup pattern
-  — seed a few structured log events via Seq's ingestion API in `InitializeAsync`, verify
-  they come back correctly windowed/mapped.
+  filtering, malformed JSON → `PulledDocumentFormatException`, connection failure →
+  `ConnectorUnavailableException`, timeout within `TimeoutSeconds` →
+  `ConnectorTimeoutException`. This is `SeqEventSourceConnector`'s own logic (mapping,
+  filtering, error translation) — real branching logic, stays fully covered regardless of
+  what's trimmed elsewhere.
+- `ISeqApiClient`/`SeqApiClient` — **v1 trim:** no automated integration test suite (no
+  docker-compose-backed `IAsyncLifetime` seed/cleanup against a real Seq instance). Same
+  exemption this codebase already gives `AnthropicMessagesClient` (thin HTTP adapter, no
+  branching logic) — verify with one manual smoke test against a real Seq instance before
+  merge instead. See "For Later" below.
 
 **Docs to update when this ships (Documentation Scope Rule):** `api-spec.md`'s
 `connector.type` enum row (currently `mongodb`-only) gains `seq`; `dev_notes.md` Parked
@@ -218,26 +218,27 @@ backend DTO changes needed — existing DTOs already fit).
 **Location:** top-level `client/` (Vite + React + TypeScript) — replaces §2's placeholder
 scaffold wholesale.
 
-**Scope (in):** API-key entry (stored `localStorage`, attached as `X-Api-Key`), incident
-list (`GET /incidents`), incident detail (`GET /incidents/{id}` — timeline + mode-aware AI
-result rendering for confident/humble/unavailable), severity/notes editing
-(`PATCH /incidents/{id}`), new-reconstruction form (`POST /incidents/reconstruct`, window +
-services against already-ingested events).
+**Scope (in), v1 trimmed to read-only:** API-key entry (stored `localStorage`, attached as
+`X-Api-Key`), incident list (`GET /incidents`), incident detail (`GET /incidents/{id}` —
+timeline + mode-aware AI result rendering for confident/humble/unavailable).
 
-**Scope (out, flagged not silently dropped):** no UI for `POST /events/ingest` or
-`POST /incidents/reconstruct/pull` — a third party ingests via the API/seed data/connector
-directly. Worth a sanity check once the Seq connector exists, since a pull-reconstruct
-form may become relevant then.
+**Scope (out, flagged not silently dropped):** severity/notes editing
+(`PATCH /incidents/{id}`) and the new-reconstruction form
+(`POST /incidents/reconstruct`) — both deferred to "For Later" below, per the "ship v1,
+iterate" direction; a third party uses the API directly for these in the meantime. Also
+no UI for `POST /events/ingest` or `POST /incidents/reconstruct/pull` — same reasoning.
+Worth a sanity check on the pull-reconstruct form specifically once the Seq connector
+exists.
 
 **Structure:**
 ```
 client/src/
   api/client.ts        // fetch wrapper, base "/api", attaches X-Api-Key, 401 -> clear key + redirect
   api/types.ts         // TS mirrors of IncidentSummaryDto, ReconstructResponse, TimelineEventDto,
-                        // EventDetailDto, AIResult (3-mode), ReconstructRequest, PatchIncidentRequest
+                        // EventDetailDto, AIResult (3-mode)
   auth/ApiKeyContext.tsx, auth/RequireApiKey.tsx
-  pages/LoginPage.tsx, IncidentListPage.tsx, IncidentDetailPage.tsx, NewReconstructionPage.tsx
-  components/TimelineView.tsx, AIResultPanel.tsx (branches on ai.mode), SeverityNotesForm.tsx
+  pages/LoginPage.tsx, IncidentListPage.tsx, IncidentDetailPage.tsx
+  components/TimelineView.tsx, AIResultPanel.tsx (branches on ai.mode)
 ```
 DTO field casing: ASP.NET Core's default camelCase `System.Text.Json` applies (no override
 in `Program.cs`) — TS types mirror that directly, matching `api-spec.md`.
@@ -268,6 +269,20 @@ implementation and DI registration change.
 
 Rides along in this sprint but isn't itself required for 3rd-party readiness — see
 `docs/mvp-3rdparty-readiness-sequencing.md`.
+
+**v1 trim:** ships real retrieval (Qdrant + Voyage) **and** the write path that grows the
+corpus from this customer's own real incidents (§4.7) — that's the actual differentiated
+value, not a fixed set of generic examples. What's cut instead is the **bootstrap seed**
+(originally §4.6, migrating `StaticIncidentContextRetriever`'s 6-entry corpus into
+Qdrant) — reconsidered, not just deferred: those entries aren't from this customer's own
+systems, so surfacing them as "similar past incidents" risks reading as irrelevant or
+even undermining trust, for real implementation cost (a full seeder class, UUID
+idempotency tracking, its own tests). RAG context is already documented as purely
+supplementary (`design_document.md` §9 — the dual-mode gate and deterministic pipeline
+are what prevent bad output, not RAG), and an empty `referenceIncidents` is an
+already-valid, already-documented response state. v1 starts cold — Qdrant has nothing
+until the first real confident-mode incident lands — and grows from there. See "For
+Later" for the full reasoning on why the seed corpus is questioned, not just postponed.
 
 **Embeddings provider: Voyage AI.** Rationale: outperforms OpenAI `text-embedding-3-large`
 by 14% and Cohere `embed-v4` by 8.2% on NDCG@10 across Voyage's own 29-dataset RTEB
@@ -309,8 +324,8 @@ at `qdrant:6334`).
   assumed but not tested — identical unaddressed risk to `AnthropicClient`/item AB. Add a
   matching `dev_notes.md` note when this ships rather than leaving it unmentioned.
 
-**4.4 — `VectorIncidentContextRetriever`** implements both `IIncidentContextRetriever` and
-a new `IIncidentCorpusIndexer` (`Task IndexAsync(string incidentId, string summary, CancellationToken ct)`)
+**4.4 — `VectorIncidentContextRetriever`** implements **both** `IIncidentContextRetriever`
+and a new `IIncidentCorpusIndexer` (`Task IndexAsync(string incidentId, string summary, CancellationToken ct)`)
 — one class, shared deps, avoids duplicate DI wiring.
 `Configuration/VectorContextRetrieverSettings.cs`: `CollectionName` (default
 `incident-summaries`), `MaxResults` (default 3, matches `StaticContextRetrieverSettings`),
@@ -322,10 +337,11 @@ same honest caveat this codebase already applies to other heuristic thresholds, 
 **Replace, don't coexist, with `StaticIncidentContextRetriever`:** the architecture was
 documented as a hard swap, not an A/B fallback, and the new retriever's own never-throws
 contract already degrades to empty on outage — a static fallback adds no real resilience.
-Delete `StaticIncidentContextRetriever.cs` and its test file; its 6-entry corpus isn't
-lost, it moves into the bootstrap seeder below. **This is a confirmed decision, not a
-default to silently execute** — deletes a working, currently-tested component; call it out
-explicitly when this item is picked up for implementation.
+Delete `StaticIncidentContextRetriever.cs` and its test file. **Its 6-entry corpus is
+retired, not migrated** — see the v1 trim note above and "For Later" for why. **This is a
+confirmed decision, not a default to silently execute** — deletes a working,
+currently-tested component; call it out explicitly when this item is picked up for
+implementation.
 
 **DI changes in `Program.cs`** (replacing the current `StaticIncidentContextRetriever`
 registration):
@@ -338,7 +354,6 @@ builder.Services.Configure<VectorContextRetrieverSettings>(builder.Configuration
 builder.Services.AddSingleton<VectorIncidentContextRetriever>();
 builder.Services.AddSingleton<IIncidentContextRetriever>(sp => sp.GetRequiredService<VectorIncidentContextRetriever>());
 builder.Services.AddSingleton<IIncidentCorpusIndexer>(sp => sp.GetRequiredService<VectorIncidentContextRetriever>());
-builder.Services.AddSingleton<QdrantCorpusSeeder>();
 ```
 
 **4.5 — Query-vs-stored text asymmetry** (the trickiest design point in this item):
@@ -353,20 +368,23 @@ Voyage's `input_type` parameter, built for exactly this case —
   flows to a vendor beyond Anthropic — the compiler-enforced `SanitizedTimeline` type
   boundary covers this call (interface signature takes `SanitizedTimeline`), same
   guarantee as the existing `IIncidentContextRetriever` contract.
-- Stored side: embed the real `AIResult.Summary` (`input_type: document`) — safe by
-  construction, since `Summary` only ever exists on a `Confident`-mode result, itself only
-  producible from `AnalyzeAsync(SanitizedTimeline, ...)`. This leg isn't compiler-enforced
-  the way the query side is (`IndexAsync` takes a bare `string summary`), so it's a
-  call-graph guarantee, not a type-system one — worth knowing, not worth a wrapper type at
-  this scope.
+- Stored side: embed the real `AIResult.Summary` (`input_type: document`), via the write
+  path below (§4.7) — safe by construction, since `Summary` only ever exists on a
+  `Confident`-mode result, itself only producible from `AnalyzeAsync(SanitizedTimeline, ...)`.
+  This leg isn't compiler-enforced the way the query side is (`IndexAsync` takes a bare
+  `string summary`), so it's a call-graph guarantee, not a type-system one — worth
+  knowing, not worth a wrapper type at this scope.
 
-**4.6 — Bootstrap seed:** new `Infrastructure/QdrantCorpusSeeder.cs`, called from
-`Program.cs` after `app.Build()` alongside the existing
-`MongoDbIndexInitializer.InitializeAsync()` call. Ensures the collection exists, skips
-already-seeded points (checked via 6 deterministic UUIDs), embeds+upserts the relocated
-static corpus otherwise. Non-fatal on failure (log + continue) — mirrors the
-Anthropic-blank-key precedent, not the fatal `ApiKey`-blank one, since a retriever that
-degrades to empty on a bad seed is a safe state.
+**4.6 — Collection creation only, no corpus seed:** `IQdrantVectorStoreClient.EnsureCollectionAsync`
+called once at startup (`Program.cs`, alongside the existing
+`MongoDbIndexInitializer.InitializeAsync()` call) — that's the entire v1 scope here, no
+dedicated seeder class. Non-fatal on failure (log + continue), same precedent as the
+Anthropic-blank-key case, not the fatal `ApiKey`-blank one — a collection that doesn't
+exist yet just means retrieval/indexing degrade to their own never-throws empty-result
+paths until it does. The collection starts empty; §4.7 is the only thing that ever
+populates it. (The original design here migrated `StaticIncidentContextRetriever`'s
+6-entry corpus into Qdrant via a dedicated `QdrantCorpusSeeder` class — cut for v1, see
+the trim note above and "For Later.")
 
 **4.7 — Write path:** in `ReconstructionService.ReconstructAsync`, **after**
 `await incidentRepository.UpsertAsync(incident, cancellationToken)` succeeds — if
@@ -396,12 +414,9 @@ the new retriever/indexer catches in this change.
   `VoyageInputType.Query`, indexing passes `VoyageInputType.Document`** — the §4.5
   asymmetry needs its own explicit assertion, not just implicit coverage via the other
   cases.
-- `QdrantCorpusSeederTests.cs`: unit (skip-if-seeded logic, mocked; and: embeddings/Qdrant
-  call throwing during seed → logged, app startup still succeeds — the actually
-  load-bearing safety property, not just the idempotency check) +
-  `[Trait("Category","Integration")]` against real Qdrant/Voyage (`QDRANT_TEST_URL`,
-  `VOYAGE_TEST_API_KEY` env vars, same pattern as
-  `MONGO_CONNECTOR_TEST_CONNECTION_STRING`).
+- No dedicated seeder test file needed — `EnsureCollectionAsync` at startup failing
+  non-fatally is covered by the same manual-smoke-test exemption as
+  `VoyageEmbeddingsClient`/`QdrantVectorStoreClient` below, not a separate automated test.
 - `ReconstructionServiceTests.cs`: new test proving a confident-mode success calls
   `IIncidentCorpusIndexer.IndexAsync` once with the right args (the persisted
   `incident.IncidentId`/`incident.Ai.Summary`, per the corrected §4.7); a negative test
@@ -447,26 +462,88 @@ for this stage, not silently forgotten.
 **Pre-launch checklist** (assemble after Caddy/TLS, React SPA, and RAG all land): DNS
 resolves → EC2 security group updated → `.env` has all four keys (`SITE_DOMAIN`,
 `VOYAGE_API_KEY`, `ANTHROPIC_API_KEY`, `API_KEY`) → standalone real confident-mode
-reconstruct closing AA (no RAG involved) → separate real confident-mode reconstruct
-smoke-testing the RAG item's Voyage/Qdrant adapters → confirm a real (non-staging) Let's
-Encrypt cert issued → decide item AE based on actual third-party team size → confirm
-rate-limiting deferral is a conscious, communicated choice.
+reconstruct closing AA (no RAG involved) → two further real confident-mode reconstructs
+smoke-testing the RAG item's write-then-retrieve path (see Verification below — one run
+alone can't prove retrieval works, since v1 starts with an empty Qdrant collection) →
+confirm a real (non-staging) Let's Encrypt cert issued → decide item AE based on actual
+third-party team size → confirm rate-limiting deferral is a conscious, communicated
+choice.
+
+---
+
+## For Later
+
+> Deferred per the "ship v1, get feedback, iterate" direction — not dropped, tracked here
+> so nothing silently disappears. Revisit once real third-party usage surfaces which of
+> these actually matter.
+
+**Seq Connector:**
+- Full automated integration test suite (`SeqEventSourceConnectorIntegrationTests.cs`,
+  docker-compose `seq` service + `IAsyncLifetime` seed/cleanup) — v1 ships with unit tests
+  (mocked `ISeqApiClient`) plus one manual smoke test for `SeqApiClient` itself, same
+  exemption pattern as `AnthropicMessagesClient`.
+- `Exception` field → `Detail` mapping — v1 leaves Seq's stack-trace-shaped exception data
+  uncaptured.
+- Pagination handling — v1 assumes Seq's Events API returns all matching events in one
+  call, documented as a known limitation from day one (same treatment as item T for the
+  Mongo connector), not silently discovered later.
+
+**React SPA:**
+- Severity/notes `PATCH` editing form.
+- New-reconstruction form (`POST /incidents/reconstruct` via the UI) — a third party uses
+  the API directly for this in the meantime.
+
+**RAG — considered and probably not needed, not just postponed:**
+- **The bootstrap corpus seed** (migrating `StaticIncidentContextRetriever`'s 6-entry
+  corpus into Qdrant). Real reasons to question this, not just defer it: those entries
+  aren't from any given customer's own systems, so surfacing them as "similar past
+  incidents" risks reading as irrelevant, or worse, undermining trust in the feature —
+  worse than the already-valid, already-documented "no reference incidents" empty state.
+  RAG context is explicitly supplementary (`design_document.md` §9 — the dual-mode gate
+  and deterministic pipeline are what prevent bad output, not RAG), so an empty corpus
+  during cold-start doesn't break anything it's supposed to prevent. Real implementation
+  cost (a full seeder class, UUID idempotency tracking, its own tests) for a benefit
+  that's genuinely in question. **Revisit only if real usage shows the cold-start gap
+  actually hurts adoption** — don't build this speculatively.
+
+**RAG — genuinely deferred (would help, just not required for v1):**
+- Chunking/hierarchical summarization for large timelines (already deferred in the
+  original MVP design, carried forward here).
+- Validating `MinSimilarityScore`/`VectorDimensions` defaults against a real corpus.
+- The `AB`-shaped `QdrantClient` concurrency gap (documented, not tested — same posture as
+  existing item AB).
+
+**Caddy/TLS** (already documented as deferred, not new — listed here for one findable
+place): DNS-01 support, airgapped customers, customers with no domain/DNS control — see
+`dev_notes.md` Parked Item 4.
+
+**Cross-cutting** (already listed above, repeated here for findability): rate limiting,
+item AE's concurrency-race fix.
+
+---
 
 ## Verification
 
 - `dotnet test` (existing suite, `Category!=Integration`) must stay green after the RAG
   item's DI changes — run before and after to isolate regressions.
-- `dotnet test --filter Category=Integration` against a local `docker-compose up`
-  (mongodb + qdrant + api) for the new integration tests.
+- **No new automated `Category=Integration` tests in v1** — both the Seq connector and RAG
+  items trimmed their integration suites down to unit tests plus manual smoke tests (see
+  "For Later"). The local `seq`/`qdrant` docker-compose services still exist to support
+  those manual smoke tests, just not an automated `IAsyncLifetime` suite against them.
 - `cd client && npm run build && npm test` for the React SPA.
 - Local end-to-end: `docker-compose up` (with `SITE_DOMAIN` unset, so Caddy uses
   `localhost`) → confirm `https://localhost` serves the React app, `/api/incidents`
-  proxies through, login/list/detail/PATCH/new-reconstruction flows work against seeded
-  data.
-- First, standalone: one manual confident-mode reconstruct against the real Anthropic API
-  alone (no Seq/Voyage/Qdrant) — closes item AA in isolation. Then, separately: one manual
-  confident-mode reconstruct against the full Anthropic + Voyage + Qdrant stack,
-  smoke-testing the untested adapters, before considering the RAG item done.
+  proxies through, login/list/detail flows work against seeded data.
+- Manual smoke tests: `SeqApiClient` against a real Seq instance;
+  `VoyageEmbeddingsClient`/`QdrantVectorStoreClient` against real Voyage/Qdrant.
+- **RAG needs two confident-mode reconstructs to fully verify, not one** — since v1 starts
+  with an empty Qdrant collection (no seed corpus): first, standalone, one manual
+  confident-mode reconstruct against the real Anthropic API alone (no Seq/Voyage/Qdrant) —
+  closes item AA in isolation. Then one confident-mode reconstruct against the full stack
+  to prove the write path indexes correctly (Qdrant should now have one point). Then a
+  **second** confident-mode reconstruct (a different incident, ideally with an overlapping
+  service/type) to prove retrieval actually finds the first one — the first full-stack run
+  alone can't prove retrieval works, since there was nothing to retrieve yet when it ran.
 - Production: after DNS/security-group changes, verify `https://<domain>/api/incidents`
   from an external network (not the EC2 host itself) returns `401` without a key and `200`
   with one, confirming Caddy's TLS path actually replaces the old plaintext one rather than
