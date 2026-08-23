@@ -591,7 +591,7 @@ This endpoint is separate from `POST /incidents/reconstruct` (push) because the 
 | `incidentId` | string | ❌ | If provided, updates existing record. If omitted, creates new. |
 | `window.start` | string (ISO 8601 UTC) | ✅ | Inclusive |
 | `window.end` | string (ISO 8601 UTC) | ✅ | Inclusive |
-| `connector.type` | enum | ✅ | `mongodb` at MVP. Additional connector types added in future scaling stages. |
+| `connector.type` | enum | ✅ | `mongodb`, `seq`. Additional connector types added in future scaling stages. |
 | `connector.collection` | string | ❌ | Target collection name. Defaults to configured default collection if omitted. |
 | `services` | string[] | ❌ | Filter pulled events to these services only. If omitted, all services in window are included. |
 | `discoveredBy` | string | ❌ | Metadata |

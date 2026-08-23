@@ -20,6 +20,7 @@ Create a `.env` file in the repo root first — the API won't start without it:
 ```
 API_KEY=<any string you choose — required, the app won't start without it>
 ANTHROPIC_API_KEY=<your Anthropic key — optional, AI analysis returns "unavailable" without it>
+SEQ_API_KEY=<your Seq API key — optional, leave blank for a fresh local `seq` container, which has no auth configured by default>
 ```
 
 `.env` is gitignored; never commit it. (Same convention documented in `CLAUDE.md`:

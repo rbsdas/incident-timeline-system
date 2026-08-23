@@ -4,6 +4,7 @@ using IncidentTimeline.Api.Authentication;
 using IncidentTimeline.Api.Configuration;
 using IncidentTimeline.Connectors.Mapping;
 using IncidentTimeline.Connectors.MongoDb;
+using IncidentTimeline.Connectors.Seq;
 using IncidentTimeline.Connectors.Services;
 using IncidentTimeline.Core.Configuration;
 using IncidentTimeline.Core.Infrastructure;
@@ -95,6 +96,17 @@ builder.Services.AddKeyedSingleton<IMongoDatabase>("connector-source", (sp, _) =
 });
 builder.Services.AddSingleton<IConnectorEventMapper, IdentityEventMapper>();
 builder.Services.AddKeyedSingleton<IEventSourceConnector, MongoDbEventSourceConnector>("mongodb");
+
+builder.Services.Configure<SeqConnectorSettings>(
+    builder.Configuration.GetSection("SeqConnector"));
+builder.Services.AddHttpClient<ISeqApiClient, SeqApiClient>()
+    .ConfigureHttpClient((sp, client) =>
+    {
+        var settings = sp.GetRequiredService<IOptions<SeqConnectorSettings>>().Value;
+        client.Timeout = TimeSpan.FromSeconds(settings.TimeoutSeconds);
+    });
+builder.Services.AddKeyedSingleton<IEventSourceConnector, SeqEventSourceConnector>("seq");
+
 builder.Services.AddSingleton<IEventSourceConnectorResolver, EventSourceConnectorResolver>();
 
 // Reconstruction

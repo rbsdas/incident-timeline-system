@@ -566,7 +566,7 @@ the real domain.
 - **Azure Service Bus** — queue depth via Azure Monitor metrics API. Requires Entra ID auth. Parked alongside other Azure-specific work — the product is deliberately avoiding Azure-dependent connectors early to keep the barrier to entry low for a broad audience.
 
 **Tier 3 — existing observability tools, weaker ICP fit but real market pull:**
-- **Seq** — disproportionately popular in exactly this segment (small .NET teams, Serilog users, free single-user tier). Clean HTTP API. Likely a strong early Scaling Phase 1 pick alongside SQL Server.
+- **Seq** — disproportionately popular in exactly this segment (small .NET teams, Serilog users, free single-user tier). Clean HTTP API. Likely a strong early Scaling Phase 1 pick alongside SQL Server. **→ resolved, implemented:** built ahead of File as the second connector, per explicit direction during the 3rd-Party Readiness stage rather than this tier's original ordering — see `docs/mvp-3rdparty-readiness-design.md` §1 and `mvp-3rdparty-readiness-sequencing.md`.
 - **Elasticsearch** — real prod log store fit, but heavier infra commitment than the ICP typically has (see above). Deferred.
 - **Application Insights / Azure Log Analytics (KQL)** — strong .NET affinity and genuinely good technical fit (real time-indexed store), but requires Azure auth — parked alongside Azure Service Bus for the same reason.
 - **Loki/Grafana** — fine API (LogQL range queries), but teams running Loki typically already have Grafana dashboards, i.e. more observability sophistication than the ICP usually has. Weakest fit in this tier.
