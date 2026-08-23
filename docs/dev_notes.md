@@ -220,6 +220,28 @@
   about `IngestEventDto.Message` validation at ingestion time / MongoDB dedup index
   bloat — this is scoped to `AnthropicIncidentAIService`'s prompt construction only and
   never affects the persisted event or the `ai` response schema.
+- [ ] **AG** — `IncidentEvent.Detail` has no producer anywhere in the ingestion pipeline,
+  on either the push or pull path. `IngestEventDto` has no `Detail` property;
+  `IngestionService.Map` never sets `IncidentEvent.Detail`; `PulledEvent`
+  (`src/IncidentTimeline.Connectors/Models/PulledEvent.cs`) has no `Detail` property either;
+  `PullReconstructionService.ToIngestEventDto` doesn't map one. The seed dataset
+  (`seed/seed_events.json`) has no `detail` fields either. Meanwhile every downstream
+  consumer already assumes it can be populated — `EventDetailDto`, `ISanitizationService`
+  (redacts `message`/`detail` in full per item W's note), and
+  `AnthropicIncidentAIService.BuildUserPrompt` (capped at
+  `AnthropicSettings.MaxDetailCharsForAnalysis`, item **W.2**) — so `Detail` is fully wired
+  for reads but has been silently `null` for every event ever ingested. Discovered while
+  implementing the Seq connector (`docs/mvp-3rdparty-readiness-design.md` §1): its `message`
+  mapping needed somewhere to route rendered-message overflow on truncation, and there
+  turned out to be no real field to route it to. **Decision:** not fixed now — Seq's
+  `message` truncation simply discards the overflow for v1 (same treatment as item W), since
+  wiring `Detail` through would mean touching `IngestEventDto`/`IngestionService` (Ingestion
+  project), an ingestion-contract change beyond this connector's own scope. **When picked
+  up:** add `Detail` to `IngestEventDto` (optional, unconstrained per the existing
+  `message`/`detail` split in CLAUDE.md and item W item 1), wire it through
+  `IngestionService.Map` and `PullReconstructionService.ToIngestEventDto`, add it to
+  `PulledEvent`, and update CLAUDE.md's Event Schema table + `design_document.md`/`api-spec.md`
+  per the Documentation Scope Rule, since this changes the ingestion request contract.
 - [x] **X** — Feature 10 (`IIncidentAIService`/`AnthropicIncidentAIService`) wires
   `AnalyzeAsync` unconditionally into every `POST /incidents/reconstruct` call — there is no
   gate yet deciding whether to call the LLM at all. Every reconstruct call today makes a real,

@@ -48,15 +48,19 @@ collection for anything structured/custom.
 - `type` ← `Level`, collapsed to this schema's `info`/`warn`/`error`:
   `Verbose`/`Debug`/`Information` → `info`, `Warning` → `warn`, `Error`/`Fatal` → `error`.
 - `message` ← the rendered Seq message, capped at a fixed length
-  (`SeqConnectorSettings.MaxMessageChars`, sized to match the
-  `AnthropicSettings.MaxDetailCharsForAnalysis` precedent) with a
-  `"…[truncated]"` marker on cut — CLAUDE.md's `message`-field rule (short,
-  human-readable, part of the dedup index key) applies here more literally
-  than to any other connector, since Serilog/Seq setups routinely interpolate
-  large structured data directly into the rendered message template, not
-  just into `Exception`. **No data lost on truncation:** when a cut occurs,
-  the full untruncated text is written to `detail` instead of being
-  dropped — see the updated `detail` bullet below.
+  (`SeqConnectorSettings.MaxMessageChars`) with a `"…[truncated]"` marker on
+  cut — CLAUDE.md's `message`-field rule (short, human-readable, part of the
+  dedup index key) applies here more literally than to any other connector,
+  since Serilog/Seq setups routinely interpolate large structured data
+  directly into the rendered message template, not just into `Exception`.
+  **v1 accepts the data loss on truncation, same treatment as item W:**
+  routing the overflow into `detail` was considered but dropped — `detail`
+  has no producer anywhere in the ingestion pipeline today (`IngestEventDto`
+  has no `Detail` field, `IngestionService.Map` never sets `IncidentEvent.Detail`,
+  `PulledEvent` has no `Detail` field either — see `dev_notes.md` item **AG**,
+  discovered during this item's implementation), so wiring it through would be
+  new cross-project scope beyond this connector, not a Seq-local addition.
+  Truncated content is simply discarded for v1.
 - `service` ← `Properties[ServicePropertyName]`. Seq has no built-in "service" field —
   Serilog setups commonly enrich with `SourceContext` (the logging class) or a custom
   property (`Application`, `Service`, etc.), which varies per deployment.
@@ -70,13 +74,12 @@ collection for anything structured/custom.
   signals).
 - `anomaly` — always absent/`null` (Seq has no concept of this field; matches the
   ingestion contract's "optional, ignore if absent" rule already locked in `CLAUDE.md`).
-- `detail` — set only when the `message` bullet above truncates, holding the full
-  untruncated rendered message; `null` otherwise. **`Exception` → `detail` mapping is still
-  v1-unset** — Seq's `Exception` field could map here later too (never into `message`, per
-  the `message`-field convention — see `dev_notes.md` items W/W.2), but capturing it isn't
-  needed for a working connector. See "For Later" below. `detail` already flows into the AI
-  prompt bounded by `AnthropicSettings.MaxDetailCharsForAnalysis`, so this reuses an existing
-  bound rather than opening a new unbounded-token-cost path.
+- `detail` — **v1 leaves this unset for Seq-pulled events**, same as every other connector
+  today (see item **AG**). Seq's `Exception` field could map here later (never into
+  `message`, per the `message`-field convention — see `dev_notes.md` items W/W.2), but
+  capturing it isn't needed for a working connector, and doing so now would require the
+  cross-project `Detail`-plumbing work item AG describes, not just a Seq-side change. See
+  "For Later" below.
 
 **Pagination — accepted known limitation for v1, not solved now:** Seq's Events API very
 likely caps/paginates results per call (most log-query APIs do, often defaulting to ~100
@@ -144,8 +147,8 @@ verification doesn't depend on an external Seq instance.
   `ConnectorUnavailableException`, timeout (mocked `ISeqApiClient` throwing a
   `TaskCanceledException` wrapping `TimeoutException`) → `ConnectorTimeoutException` distinct
   from real caller cancellation, auth failure (401/403) → `ConnectorUnavailableException`,
-  `message` under the length cap → `detail` stays null, `message` over the cap → truncated
-  with marker and `detail` holds the full original text. This is `SeqEventSourceConnector`'s
+  `message` under the length cap → passed through unchanged, `message` over the cap →
+  truncated with marker (overflow discarded, per item AG). This is `SeqEventSourceConnector`'s
   own logic (mapping, filtering, error translation) — real branching logic, stays fully
   covered regardless of what's trimmed elsewhere.
 - `ISeqApiClient`/`SeqApiClient` — **v1 trim:** no automated integration test suite (no
