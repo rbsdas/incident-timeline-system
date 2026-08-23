@@ -47,6 +47,16 @@ collection for anything structured/custom.
 **Mapping decisions:**
 - `type` ← `Level`, collapsed to this schema's `info`/`warn`/`error`:
   `Verbose`/`Debug`/`Information` → `info`, `Warning` → `warn`, `Error`/`Fatal` → `error`.
+- `message` ← the rendered Seq message, capped at a fixed length
+  (`SeqConnectorSettings.MaxMessageChars`, sized to match the
+  `AnthropicSettings.MaxDetailCharsForAnalysis` precedent) with a
+  `"…[truncated]"` marker on cut — CLAUDE.md's `message`-field rule (short,
+  human-readable, part of the dedup index key) applies here more literally
+  than to any other connector, since Serilog/Seq setups routinely interpolate
+  large structured data directly into the rendered message template, not
+  just into `Exception`. **No data lost on truncation:** when a cut occurs,
+  the full untruncated text is written to `detail` instead of being
+  dropped — see the updated `detail` bullet below.
 - `service` ← `Properties[ServicePropertyName]`. Seq has no built-in "service" field —
   Serilog setups commonly enrich with `SourceContext` (the logging class) or a custom
   property (`Application`, `Service`, etc.), which varies per deployment.
@@ -60,10 +70,13 @@ collection for anything structured/custom.
   signals).
 - `anomaly` — always absent/`null` (Seq has no concept of this field; matches the
   ingestion contract's "optional, ignore if absent" rule already locked in `CLAUDE.md`).
-- `detail` — **v1 leaves this unset for Seq-pulled events.** Seq's `Exception` field could
-  map here later (never into `message`, per the `message`-field convention — see
-  `dev_notes.md` items W/W.2), but capturing it isn't needed for a working connector. See
-  "For Later" below.
+- `detail` — set only when the `message` bullet above truncates, holding the full
+  untruncated rendered message; `null` otherwise. **`Exception` → `detail` mapping is still
+  v1-unset** — Seq's `Exception` field could map here later too (never into `message`, per
+  the `message`-field convention — see `dev_notes.md` items W/W.2), but capturing it isn't
+  needed for a working connector. See "For Later" below. `detail` already flows into the AI
+  prompt bounded by `AnthropicSettings.MaxDetailCharsForAnalysis`, so this reuses an existing
+  bound rather than opening a new unbounded-token-cost path.
 
 **Pagination — accepted known limitation for v1, not solved now:** Seq's Events API very
 likely caps/paginates results per call (most log-query APIs do, often defaulting to ~100
@@ -81,17 +94,40 @@ exactly right for a property that may not even be a native indexed field. Revisi
 window-only pulls prove too large in practice (same category of concern as the existing
 Mongo-connector no-pagination limitation, item T).
 
-**Error handling:** reuses the existing hierarchy — connection failure/DNS/timeout →
+**Error handling:** reuses the existing hierarchy — connection failure/DNS →
 `ConnectorUnavailableException` (502); Seq unreachable within `TimeoutSeconds` →
 `ConnectorTimeoutException` (504); a malformed/unexpected event JSON shape →
 `PulledDocumentFormatException` (400), same as the Mongo mapper's malformed-timestamp
-case. No new exception type needed unless Seq's real rate-limit behavior turns out to need
-one.
+case. A Seq **authentication failure (401/403)** — a misconfigured/revoked `ApiKey` — also
+maps to `ConnectorUnavailableException` (502) rather than a new exception type: from the API
+caller's perspective it's equally unactionable (they don't control `SeqConnector:ApiKey`),
+and this matches item O's and this section's own bias against growing the hierarchy
+speculatively. `SeqApiClient` logs the real HTTP status and response body server-side only;
+the response surfaced to the caller stays the existing generic connector-unavailable
+message, matching `AnthropicIncidentAIService.DescribeFailure`'s redaction discipline (raw
+detail never reaches the caller-facing `Reason`/error body). No new exception type needed
+unless Seq's real rate-limit behavior turns out to need one.
+
+**`TimeoutSeconds` enforcement:** unlike the Mongo connector (which links a
+timeout-based `CancellationTokenSource` because the Mongo driver doesn't go through
+`HttpClient`), Seq's HTTP-based client enforces it via the typed `HttpClient`'s own
+`Timeout`, set in `ConfigureHttpClient` off `SeqConnectorSettings.TimeoutSeconds` (see DI
+registration below). `HttpClient.Timeout` firing throws a `TaskCanceledException` wrapping a
+`TimeoutException` as `InnerException`, even when the caller's own `CancellationToken` wasn't
+triggered — `SeqEventSourceConnector` must check `ex.InnerException is TimeoutException`
+(not `cancellationToken.IsCancellationRequested`) to map that case to
+`ConnectorTimeoutException`, otherwise letting real caller cancellation propagate unchanged
+— the same caller-vs-self-timeout distinction `MongoDbEventSourceConnector` already makes.
 
 **DI registration** (`Program.cs`, alongside the existing Mongo connector block):
 ```csharp
 builder.Services.Configure<SeqConnectorSettings>(builder.Configuration.GetSection("SeqConnector"));
-builder.Services.AddHttpClient<ISeqApiClient, SeqApiClient>();
+builder.Services.AddHttpClient<ISeqApiClient, SeqApiClient>()
+    .ConfigureHttpClient((sp, client) =>
+    {
+        var settings = sp.GetRequiredService<IOptions<SeqConnectorSettings>>().Value;
+        client.Timeout = TimeSpan.FromSeconds(settings.TimeoutSeconds);
+    });
 builder.Services.AddKeyedSingleton<IEventSourceConnector, SeqEventSourceConnector>("seq");
 ```
 `connector.type: "seq"` in `POST /incidents/reconstruct/pull` — no controller change
@@ -105,10 +141,13 @@ verification doesn't depend on an external Seq instance.
 - `SeqEventSourceConnectorTests.cs` — unit, mocked `ISeqApiClient`: level→type mapping,
   configurable service-property extraction (present/absent), client-side services
   filtering, malformed JSON → `PulledDocumentFormatException`, connection failure →
-  `ConnectorUnavailableException`, timeout within `TimeoutSeconds` →
-  `ConnectorTimeoutException`. This is `SeqEventSourceConnector`'s own logic (mapping,
-  filtering, error translation) — real branching logic, stays fully covered regardless of
-  what's trimmed elsewhere.
+  `ConnectorUnavailableException`, timeout (mocked `ISeqApiClient` throwing a
+  `TaskCanceledException` wrapping `TimeoutException`) → `ConnectorTimeoutException` distinct
+  from real caller cancellation, auth failure (401/403) → `ConnectorUnavailableException`,
+  `message` under the length cap → `detail` stays null, `message` over the cap → truncated
+  with marker and `detail` holds the full original text. This is `SeqEventSourceConnector`'s
+  own logic (mapping, filtering, error translation) — real branching logic, stays fully
+  covered regardless of what's trimmed elsewhere.
 - `ISeqApiClient`/`SeqApiClient` — **v1 trim:** no automated integration test suite (no
   docker-compose-backed `IAsyncLifetime` seed/cleanup against a real Seq instance). Same
   exemption this codebase already gives `AnthropicMessagesClient` (thin HTTP adapter, no

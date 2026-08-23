@@ -101,11 +101,22 @@ Azure OpenAI is a single class change — no architectural impact.
 ### IEventSourceConnector
 Abstracts pull ingestion sources. Exposes:
 ```csharp
-Task<IEnumerable<Event>> PullEventsAsync(TimeWindow window, string[]? services);
+Task<IReadOnlyList<PulledEvent>> PullEventsAsync(
+    TimeWindow window,
+    string[]? services,
+    string? sourceOverride = null,
+    CancellationToken cancellationToken = default);
 ```
+`sourceOverride` lets a request target an alternate collection/source
+instead of the connector's configured default (from `connector.collection`
+on the request). `cancellationToken` propagates from the HTTP request
+pipeline so an in-flight external pull is cancelled if the caller
+disconnects, and doubles as the signal a connector uses to distinguish
+caller cancellation from its own internal timeout firing.
+
 First implementation: MongoDB connector. Configuration (connection string,
 database, collection) from environment config — never hardcoded. Adding new
-connector types (Azure Blob, RabbitMQ) requires no pipeline changes.
+connector types (Seq, Azure Blob, RabbitMQ) requires no pipeline changes.
 
 ### ISanitizationService
 A domain service — NOT ASP.NET Core HTTP middleware. Called explicitly in the

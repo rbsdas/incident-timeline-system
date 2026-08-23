@@ -150,6 +150,13 @@
   exposing them as structured response fields (for a client that wants to auto-split and retry)
   would be a controller-only change if ever picked up — not implemented now since no current
   caller needs it and it would change the API's error-shape convention.
+- [ ] **T.2** — Same gap as item T, second occurrence: the Seq connector
+  (`docs/mvp-3rdparty-readiness-design.md` §1) also assumes its single
+  Events API call returns everything in the window, with no pagination
+  handling — documented there as a known v1 limitation, same treatment as
+  T. Not resolved here either; flagged so a future pagination/streaming fix
+  to `IEventSourceConnector` is known to need to cover both connectors, not
+  just Mongo.
 - [x] **U** — App startup crash: `builder.Services.AddExceptionHandler<GlobalExceptionHandler>()`
   combined with the parameterless `app.UseExceptionHandler()` throws `InvalidOperationException`
   at startup ("Either the 'ExceptionHandlingPath' or the 'ExceptionHandler' property must be
@@ -359,7 +366,12 @@
   mocked, so the real pipeline runs without touching a real database — stays a
   unit test per this doc's non-negotiable no-real-database rule. Deliberately
   not the shared `IncidentTimeline.IntegrationTests` harness, which
-  `mvp-sequencing.md` already defers until the File connector lands post-MVP.
+  `mvp-sequencing.md` already defers until the File connector lands post-MVP
+  (**note, added when the Seq connector shipped first:** Seq's own v1 scope
+  carries no automated integration suite either — see item **T.2** and
+  Parked Item 9 — so this harness's build trigger still hasn't fired; the
+  "until the File connector lands" framing here is now stale but the
+  deferral itself still holds).
   Requires `public partial class Program { }` in `Program.cs` (new type, no
   behavior change) and a new `Microsoft.AspNetCore.Mvc.Testing` package
   reference in `IncidentTimeline.Api.Tests` — first use of
@@ -789,6 +801,7 @@ All conditions must be met for confident mode. Any failure → humble mode.
 |-------|-------|----------|
 | POC | Ingest → normalize → reconstruct → REST API. 2 sources. No AI, no auth. | 2 weeks |
 | MVP | Pull connector (MongoDB, architecture-proof demo via a separate hand-seeded instance), AI layer (Sonnet 5, static context retriever — implemented, Feature 10b), dual-mode gate — implemented, Feature 11, sanitization, API key auth — implemented, Feature 13. File connector and queue source deferred post-MVP. | 2 weeks |
-| Post-MVP (immediately following) | File/directory connector + real mapping-profile layer, then RAG (Qdrant/embeddings swapped into the existing `IIncidentContextRetriever` seam) — prioritized ahead of rule-based anomaly detection and the React dashboard as the more differentiating capability. | TBD |
-| Scaling 1 | Remaining items: rule-based anomaly detection, React dashboard | 2 weeks |
+| 3rd-Party Readiness (current) | Seq connector, Caddy/TLS reverse proxy, React SPA (pulled forward from Scaling 1), RAG (Qdrant+Voyage, pulled forward from Post-MVP) — see `docs/mvp-3rdparty-readiness-design.md`/`sequencing.md`. | ~7–8d (v1, trimmed) |
+| Post-MVP | File/directory connector + real mapping-profile layer — priority/timing vs. other Tier candidates undecided (Parked Item 6). | TBD |
+| Scaling 1 | Remaining items: rule-based anomaly detection. React dashboard delivered early via the 3rd-Party Readiness stage's React SPA. | 2 weeks |
 | Scaling 2+ | Python microservice extraction, fine-tuned model, Azure deployment | TBD |

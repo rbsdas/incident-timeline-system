@@ -42,11 +42,10 @@ the other three. Group 2 (Caddy/TLS) next — a shared dependency for what follo
 same-origin proxy removes the need for CORS code). Group 3 (React SPA, RAG) run in
 parallel after that — disjoint files, no shared dependency between them.
 
-**Known tradeoff, recorded deliberately, not an oversight:** choosing the Seq connector now
-instead of the File/directory connector means File stays unbuilt, and `dev_notes.md`
-Parked Item 9's ad hoc integration-test pattern (no shared `IncidentTimeline.IntegrationTests`
-harness) gets repeated a second time rather than triggering that harness's build. See
-`dev_notes.md` Parked Item 6 for the full connector-landscape reasoning this deviates from.
+**Known tradeoff, recorded deliberately:** choosing Seq deviates from Parked Item 6's Tier
+ranking (see `dev_notes.md` Parked Item 6). Note on Parked Item 9: this item's v1 scope
+ships with no automated integration-test suite at all (unit tests + one manual smoke test
+only — see "For Later" below), so Parked Item 9's ad hoc-pattern trigger does not fire here.
 
 **Docs to update as each item ships** (Documentation Scope Rule — see `docs/mvp-3rdparty-readiness-design.md`
 for the per-item list): `dev_notes.md`, `design_document.md`, `api-spec.md`, `CLAUDE.md`
