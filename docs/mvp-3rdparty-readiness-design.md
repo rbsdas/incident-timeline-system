@@ -329,6 +329,15 @@ client/
 DTO field casing: ASP.NET Core's default camelCase `System.Text.Json` applies (no override
 in `Program.cs`) — TS types mirror that directly, matching `api-spec.md`.
 
+**Visual reference:** [ITS SPA Mockup](https://claude.ai/code/artifact/db747795-7669-496e-94db-a068efee35fc)
+— a Claude Design canvas covering `LoginPage` (including the invalid-key error state),
+`IncidentListPage`, and `IncidentDetailPage` (with a tweak to preview all three
+`AIResultPanel` modes: confident/humble/unavailable). Plain, unbranded UI — IBM Plex
+Sans/Mono, one blue accent for interactive elements, red reserved for anomalies/errors/
+critical severity — deliberately not the Broadsheet reference design (see "For Later"),
+which is parked as a future visual-polish pass, not this item's v1 scope. Layout/spacing
+shown there is a starting point, not a locked spec.
+
 **Testing:** Vitest + React Testing Library, colocated `*.test.tsx`. Minimum:
 `api/client.ts` (header/401 handling), `AIResultPanel` (mode branching), `ApiKeyContext`
 (persistence, `sessionStorage`), `TimelineView` (renders events in chronological order —
