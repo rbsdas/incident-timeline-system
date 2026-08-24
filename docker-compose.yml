@@ -12,6 +12,19 @@ services:
     environment:
       MONGO_INITDB_DATABASE: incident_timeline
 
+  seq:
+    image: datalust/seq:latest
+    container_name: incident-timeline-seq
+    restart: unless-stopped
+    environment:
+      ACCEPT_EULA: "Y"
+      # Local dev/manual-testing only — a real deployment would set
+      # SEQ_FIRSTRUN_ADMINPASSWORD instead. Newer Seq versions fail to start
+      # without one or the other on first run.
+      SEQ_FIRSTRUN_NOAUTHENTICATION: "True"
+    ports:
+      - "8081:80"
+
   api:
     build:
       context: .
@@ -28,10 +41,15 @@ services:
       MongoConnector__DatabaseName: incident_timeline
       MongoConnector__DefaultCollection: app-logs
       MongoConnector__TimeoutSeconds: "10"
+      SeqConnector__BaseUrl: http://seq:80
+      SeqConnector__ApiKey: ${SEQ_API_KEY}
+      SeqConnector__ServicePropertyName: Service
+      SeqConnector__TimeoutSeconds: "10"
       Anthropic__ApiKey: ${ANTHROPIC_API_KEY}
       ApiKey__Key: ${API_KEY}
     depends_on:
       - mongodb
+      - seq
 
 volumes:
   mongo_data:

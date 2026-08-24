@@ -47,6 +47,20 @@ collection for anything structured/custom.
 **Mapping decisions:**
 - `type` ← `Level`, collapsed to this schema's `info`/`warn`/`error`:
   `Verbose`/`Debug`/`Information` → `info`, `Warning` → `warn`, `Error`/`Fatal` → `error`.
+- `message` ← the rendered Seq message, capped at a fixed length
+  (`SeqConnectorSettings.MaxMessageChars`) with a `"…[truncated]"` marker on
+  cut — CLAUDE.md's `message`-field rule (short, human-readable, part of the
+  dedup index key) applies here more literally than to any other connector,
+  since Serilog/Seq setups routinely interpolate large structured data
+  directly into the rendered message template, not just into `Exception`.
+  **v1 accepts the data loss on truncation, same treatment as item W:**
+  routing the overflow into `detail` was considered but dropped — `detail`
+  has no producer anywhere in the ingestion pipeline today (`IngestEventDto`
+  has no `Detail` field, `IngestionService.Map` never sets `IncidentEvent.Detail`,
+  `PulledEvent` has no `Detail` field either — see `dev_notes.md` item **AG**,
+  discovered during this item's implementation), so wiring it through would be
+  new cross-project scope beyond this connector, not a Seq-local addition.
+  Truncated content is simply discarded for v1.
 - `service` ← `Properties[ServicePropertyName]`. Seq has no built-in "service" field —
   Serilog setups commonly enrich with `SourceContext` (the logging class) or a custom
   property (`Application`, `Service`, etc.), which varies per deployment.
@@ -60,9 +74,11 @@ collection for anything structured/custom.
   signals).
 - `anomaly` — always absent/`null` (Seq has no concept of this field; matches the
   ingestion contract's "optional, ignore if absent" rule already locked in `CLAUDE.md`).
-- `detail` — **v1 leaves this unset for Seq-pulled events.** Seq's `Exception` field could
-  map here later (never into `message`, per the `message`-field convention — see
-  `dev_notes.md` items W/W.2), but capturing it isn't needed for a working connector. See
+- `detail` — **v1 leaves this unset for Seq-pulled events**, same as every other connector
+  today (see item **AG**). Seq's `Exception` field could map here later (never into
+  `message`, per the `message`-field convention — see `dev_notes.md` items W/W.2), but
+  capturing it isn't needed for a working connector, and doing so now would require the
+  cross-project `Detail`-plumbing work item AG describes, not just a Seq-side change. See
   "For Later" below.
 
 **Pagination — accepted known limitation for v1, not solved now:** Seq's Events API very
@@ -81,17 +97,40 @@ exactly right for a property that may not even be a native indexed field. Revisi
 window-only pulls prove too large in practice (same category of concern as the existing
 Mongo-connector no-pagination limitation, item T).
 
-**Error handling:** reuses the existing hierarchy — connection failure/DNS/timeout →
+**Error handling:** reuses the existing hierarchy — connection failure/DNS →
 `ConnectorUnavailableException` (502); Seq unreachable within `TimeoutSeconds` →
 `ConnectorTimeoutException` (504); a malformed/unexpected event JSON shape →
 `PulledDocumentFormatException` (400), same as the Mongo mapper's malformed-timestamp
-case. No new exception type needed unless Seq's real rate-limit behavior turns out to need
-one.
+case. A Seq **authentication failure (401/403)** — a misconfigured/revoked `ApiKey` — also
+maps to `ConnectorUnavailableException` (502) rather than a new exception type: from the API
+caller's perspective it's equally unactionable (they don't control `SeqConnector:ApiKey`),
+and this matches item O's and this section's own bias against growing the hierarchy
+speculatively. `SeqApiClient` logs the real HTTP status and response body server-side only;
+the response surfaced to the caller stays the existing generic connector-unavailable
+message, matching `AnthropicIncidentAIService.DescribeFailure`'s redaction discipline (raw
+detail never reaches the caller-facing `Reason`/error body). No new exception type needed
+unless Seq's real rate-limit behavior turns out to need one.
+
+**`TimeoutSeconds` enforcement:** unlike the Mongo connector (which links a
+timeout-based `CancellationTokenSource` because the Mongo driver doesn't go through
+`HttpClient`), Seq's HTTP-based client enforces it via the typed `HttpClient`'s own
+`Timeout`, set in `ConfigureHttpClient` off `SeqConnectorSettings.TimeoutSeconds` (see DI
+registration below). `HttpClient.Timeout` firing throws a `TaskCanceledException` wrapping a
+`TimeoutException` as `InnerException`, even when the caller's own `CancellationToken` wasn't
+triggered — `SeqEventSourceConnector` must check `ex.InnerException is TimeoutException`
+(not `cancellationToken.IsCancellationRequested`) to map that case to
+`ConnectorTimeoutException`, otherwise letting real caller cancellation propagate unchanged
+— the same caller-vs-self-timeout distinction `MongoDbEventSourceConnector` already makes.
 
 **DI registration** (`Program.cs`, alongside the existing Mongo connector block):
 ```csharp
 builder.Services.Configure<SeqConnectorSettings>(builder.Configuration.GetSection("SeqConnector"));
-builder.Services.AddHttpClient<ISeqApiClient, SeqApiClient>();
+builder.Services.AddHttpClient<ISeqApiClient, SeqApiClient>()
+    .ConfigureHttpClient((sp, client) =>
+    {
+        var settings = sp.GetRequiredService<IOptions<SeqConnectorSettings>>().Value;
+        client.Timeout = TimeSpan.FromSeconds(settings.TimeoutSeconds);
+    });
 builder.Services.AddKeyedSingleton<IEventSourceConnector, SeqEventSourceConnector>("seq");
 ```
 `connector.type: "seq"` in `POST /incidents/reconstruct/pull` — no controller change
@@ -99,21 +138,41 @@ needed, confirmed by the existing keyed-DI resolver pattern.
 
 **docker-compose (local dev/manual testing only):** add a `seq` service (`datalust/seq`,
 `ACCEPT_EULA=Y`, no host port publish beyond what's needed for local testing) so manual
-verification doesn't depend on an external Seq instance.
+verification doesn't depend on an external Seq instance. **Real-instance gotcha found during
+the manual smoke test (not knowable from the API docs alone):** newer Seq server versions
+refuse to start at all without either `SEQ_FIRSTRUN_ADMINPASSWORD` or
+`SEQ_FIRSTRUN_NOAUTHENTICATION` set on first run — the container crash-loops with
+`InvalidOperationException: No default admin password was supplied` otherwise. Set
+`SEQ_FIRSTRUN_NOAUTHENTICATION: "True"` alongside `ACCEPT_EULA` (local dev/testing only,
+same as `ACCEPT_EULA` itself — a real deployment would set an admin password instead).
 
 **Tests** (`tests/IncidentTimeline.Connectors.Tests/`):
 - `SeqEventSourceConnectorTests.cs` — unit, mocked `ISeqApiClient`: level→type mapping,
   configurable service-property extraction (present/absent), client-side services
   filtering, malformed JSON → `PulledDocumentFormatException`, connection failure →
-  `ConnectorUnavailableException`, timeout within `TimeoutSeconds` →
-  `ConnectorTimeoutException`. This is `SeqEventSourceConnector`'s own logic (mapping,
-  filtering, error translation) — real branching logic, stays fully covered regardless of
-  what's trimmed elsewhere.
+  `ConnectorUnavailableException`, timeout (mocked `ISeqApiClient` throwing a
+  `TaskCanceledException` wrapping `TimeoutException`) → `ConnectorTimeoutException` distinct
+  from real caller cancellation, auth failure (401/403) → `ConnectorUnavailableException`,
+  `message` under the length cap → passed through unchanged, `message` over the cap →
+  truncated with marker (overflow discarded, per item AG). This is `SeqEventSourceConnector`'s
+  own logic (mapping, filtering, error translation) — real branching logic, stays fully
+  covered regardless of what's trimmed elsewhere.
 - `ISeqApiClient`/`SeqApiClient` — **v1 trim:** no automated integration test suite (no
   docker-compose-backed `IAsyncLifetime` seed/cleanup against a real Seq instance). Same
   exemption this codebase already gives `AnthropicMessagesClient` (thin HTTP adapter, no
   branching logic) — verify with one manual smoke test against a real Seq instance before
-  merge instead. See "For Later" below.
+  merge instead. See "For Later" below. **Manual smoke test passed 2026-08-24** against a
+  real `datalust/seq:latest` container: 10 CLEF-posted test events
+  (`seed/seq_smoke_test_events.clef`, covering all five Seq levels, both services, a
+  missing-`Service`-property event, and a message padded past `MaxMessageChars`) pulled
+  correctly end-to-end via `POST /incidents/reconstruct/pull` with `connector.type: "seq"` —
+  level collapsing, service extraction (including the empty-string case), message
+  truncation with the marker, `source`/`anomaly` fixed values, and dedup on re-pull
+  (`eventCount` stayed 10, not 20, on a second pull of the same window) all confirmed
+  against real HTTP/JSON, not just mocks. Also confirmed the `/api/events` response shape
+  (bare JSON array, `Properties` as `[{Name,Value}]`, `RenderedMessage` field name) matches
+  `SeqEventDto`/`SeqPropertyDto` exactly, validating the earlier source-level verification
+  against `datalust/seq-api`.
 
 **Docs to update when this ships (Documentation Scope Rule):** `api-spec.md`'s
 `connector.type` enum row (currently `mongodb`-only) gains `seq`; `dev_notes.md` Parked

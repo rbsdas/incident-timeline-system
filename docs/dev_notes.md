@@ -150,6 +150,13 @@
   exposing them as structured response fields (for a client that wants to auto-split and retry)
   would be a controller-only change if ever picked up — not implemented now since no current
   caller needs it and it would change the API's error-shape convention.
+- [ ] **T.2** — Same gap as item T, second occurrence: the Seq connector
+  (`docs/mvp-3rdparty-readiness-design.md` §1) also assumes its single
+  Events API call returns everything in the window, with no pagination
+  handling — documented there as a known v1 limitation, same treatment as
+  T. Not resolved here either; flagged so a future pagination/streaming fix
+  to `IEventSourceConnector` is known to need to cover both connectors, not
+  just Mongo.
 - [x] **U** — App startup crash: `builder.Services.AddExceptionHandler<GlobalExceptionHandler>()`
   combined with the parameterless `app.UseExceptionHandler()` throws `InvalidOperationException`
   at startup ("Either the 'ExceptionHandlingPath' or the 'ExceptionHandler' property must be
@@ -213,6 +220,28 @@
   about `IngestEventDto.Message` validation at ingestion time / MongoDB dedup index
   bloat — this is scoped to `AnthropicIncidentAIService`'s prompt construction only and
   never affects the persisted event or the `ai` response schema.
+- [ ] **AG** — `IncidentEvent.Detail` has no producer anywhere in the ingestion pipeline,
+  on either the push or pull path. `IngestEventDto` has no `Detail` property;
+  `IngestionService.Map` never sets `IncidentEvent.Detail`; `PulledEvent`
+  (`src/IncidentTimeline.Connectors/Models/PulledEvent.cs`) has no `Detail` property either;
+  `PullReconstructionService.ToIngestEventDto` doesn't map one. The seed dataset
+  (`seed/seed_events.json`) has no `detail` fields either. Meanwhile every downstream
+  consumer already assumes it can be populated — `EventDetailDto`, `ISanitizationService`
+  (redacts `message`/`detail` in full per item W's note), and
+  `AnthropicIncidentAIService.BuildUserPrompt` (capped at
+  `AnthropicSettings.MaxDetailCharsForAnalysis`, item **W.2**) — so `Detail` is fully wired
+  for reads but has been silently `null` for every event ever ingested. Discovered while
+  implementing the Seq connector (`docs/mvp-3rdparty-readiness-design.md` §1): its `message`
+  mapping needed somewhere to route rendered-message overflow on truncation, and there
+  turned out to be no real field to route it to. **Decision:** not fixed now — Seq's
+  `message` truncation simply discards the overflow for v1 (same treatment as item W), since
+  wiring `Detail` through would mean touching `IngestEventDto`/`IngestionService` (Ingestion
+  project), an ingestion-contract change beyond this connector's own scope. **When picked
+  up:** add `Detail` to `IngestEventDto` (optional, unconstrained per the existing
+  `message`/`detail` split in CLAUDE.md and item W item 1), wire it through
+  `IngestionService.Map` and `PullReconstructionService.ToIngestEventDto`, add it to
+  `PulledEvent`, and update CLAUDE.md's Event Schema table + `design_document.md`/`api-spec.md`
+  per the Documentation Scope Rule, since this changes the ingestion request contract.
 - [x] **X** — Feature 10 (`IIncidentAIService`/`AnthropicIncidentAIService`) wires
   `AnalyzeAsync` unconditionally into every `POST /incidents/reconstruct` call — there is no
   gate yet deciding whether to call the LLM at all. Every reconstruct call today makes a real,
@@ -359,7 +388,12 @@
   mocked, so the real pipeline runs without touching a real database — stays a
   unit test per this doc's non-negotiable no-real-database rule. Deliberately
   not the shared `IncidentTimeline.IntegrationTests` harness, which
-  `mvp-sequencing.md` already defers until the File connector lands post-MVP.
+  `mvp-sequencing.md` already defers until the File connector lands post-MVP
+  (**note, added when the Seq connector shipped first:** Seq's own v1 scope
+  carries no automated integration suite either — see item **T.2** and
+  Parked Item 9 — so this harness's build trigger still hasn't fired; the
+  "until the File connector lands" framing here is now stale but the
+  deferral itself still holds).
   Requires `public partial class Program { }` in `Program.cs` (new type, no
   behavior change) and a new `Microsoft.AspNetCore.Mvc.Testing` package
   reference in `IncidentTimeline.Api.Tests` — first use of
@@ -532,7 +566,7 @@ the real domain.
 - **Azure Service Bus** — queue depth via Azure Monitor metrics API. Requires Entra ID auth. Parked alongside other Azure-specific work — the product is deliberately avoiding Azure-dependent connectors early to keep the barrier to entry low for a broad audience.
 
 **Tier 3 — existing observability tools, weaker ICP fit but real market pull:**
-- **Seq** — disproportionately popular in exactly this segment (small .NET teams, Serilog users, free single-user tier). Clean HTTP API. Likely a strong early Scaling Phase 1 pick alongside SQL Server.
+- **Seq** — disproportionately popular in exactly this segment (small .NET teams, Serilog users, free single-user tier). Clean HTTP API. Likely a strong early Scaling Phase 1 pick alongside SQL Server. **→ resolved, implemented:** built ahead of File as the second connector, per explicit direction during the 3rd-Party Readiness stage rather than this tier's original ordering — see `docs/mvp-3rdparty-readiness-design.md` §1 and `mvp-3rdparty-readiness-sequencing.md`.
 - **Elasticsearch** — real prod log store fit, but heavier infra commitment than the ICP typically has (see above). Deferred.
 - **Application Insights / Azure Log Analytics (KQL)** — strong .NET affinity and genuinely good technical fit (real time-indexed store), but requires Azure auth — parked alongside Azure Service Bus for the same reason.
 - **Loki/Grafana** — fine API (LogQL range queries), but teams running Loki typically already have Grafana dashboards, i.e. more observability sophistication than the ICP usually has. Weakest fit in this tier.
@@ -789,6 +823,7 @@ All conditions must be met for confident mode. Any failure → humble mode.
 |-------|-------|----------|
 | POC | Ingest → normalize → reconstruct → REST API. 2 sources. No AI, no auth. | 2 weeks |
 | MVP | Pull connector (MongoDB, architecture-proof demo via a separate hand-seeded instance), AI layer (Sonnet 5, static context retriever — implemented, Feature 10b), dual-mode gate — implemented, Feature 11, sanitization, API key auth — implemented, Feature 13. File connector and queue source deferred post-MVP. | 2 weeks |
-| Post-MVP (immediately following) | File/directory connector + real mapping-profile layer, then RAG (Qdrant/embeddings swapped into the existing `IIncidentContextRetriever` seam) — prioritized ahead of rule-based anomaly detection and the React dashboard as the more differentiating capability. | TBD |
-| Scaling 1 | Remaining items: rule-based anomaly detection, React dashboard | 2 weeks |
+| 3rd-Party Readiness (current) | Seq connector, Caddy/TLS reverse proxy, React SPA (pulled forward from Scaling 1), RAG (Qdrant+Voyage, pulled forward from Post-MVP) — see `docs/mvp-3rdparty-readiness-design.md`/`sequencing.md`. | ~7–8d (v1, trimmed) |
+| Post-MVP | File/directory connector + real mapping-profile layer — priority/timing vs. other Tier candidates undecided (Parked Item 6). | TBD |
+| Scaling 1 | Remaining items: rule-based anomaly detection. React dashboard delivered early via the 3rd-Party Readiness stage's React SPA. | 2 weeks |
 | Scaling 2+ | Python microservice extraction, fine-tuned model, Azure deployment | TBD |

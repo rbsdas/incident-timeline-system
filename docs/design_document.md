@@ -101,11 +101,25 @@ Azure OpenAI is a single class change — no architectural impact.
 ### IEventSourceConnector
 Abstracts pull ingestion sources. Exposes:
 ```csharp
-Task<IEnumerable<Event>> PullEventsAsync(TimeWindow window, string[]? services);
+Task<IReadOnlyList<PulledEvent>> PullEventsAsync(
+    TimeWindow window,
+    string[]? services,
+    string? sourceOverride = null,
+    CancellationToken cancellationToken = default);
 ```
-First implementation: MongoDB connector. Configuration (connection string,
-database, collection) from environment config — never hardcoded. Adding new
-connector types (Azure Blob, RabbitMQ) requires no pipeline changes.
+`sourceOverride` lets a request target an alternate collection/source
+instead of the connector's configured default (from `connector.collection`
+on the request). `cancellationToken` propagates from the HTTP request
+pipeline so an in-flight external pull is cancelled if the caller
+disconnects, and doubles as the signal a connector uses to distinguish
+caller cancellation from its own internal timeout firing.
+
+First implementation: MongoDB connector. Second: Seq, reading from a Seq
+instance's Events API over HTTP/JSON (see §8's MVP connector implementations
+and `docs/mvp-3rdparty-readiness-design.md` §1 for the full design).
+Configuration (connection string/base URL, credentials) from environment
+config — never hardcoded. Adding further connector types (Azure Blob,
+RabbitMQ) requires no pipeline changes.
 
 ### ISanitizationService
 A domain service — NOT ASP.NET Core HTTP middleware. Called explicitly in the
@@ -567,7 +581,7 @@ Supports query parameter filters:
     "end":   "2024-03-15T14:25:00Z"
   },
   "connector": {
-    "type": "mongodb",              // "mongodb" | "file"
+    "type": "mongodb",              // "mongodb" | "seq"
     "collection": "app-logs"        // optional, defaults to configured default
   },
   "services": ["payment-api"],
@@ -598,10 +612,18 @@ paths: a window update on a pull-sourced incident re-fetches from the local
 `/events/ingest`-only) — the write-through happens silently; only
 `eventCount`/`anomalyCount` surface here.
 
-**MVP connector implementations:**
-- **MongoDB** — reads from a second Mongo collection. Proves the pull
+**Connector implementations:**
+- **MongoDB** (MVP) — reads from a second Mongo collection. Proves the pull
   abstraction is generic; not itself a production data source (the app
   doesn't otherwise keep an external Mongo collection of its own events).
+- **Seq** (3rd-Party Readiness stage) — reads from a Seq instance's Events
+  API over HTTP/JSON, independent of `IConnectorEventMapper`'s BSON-coupled
+  mapping (Seq owns its own mapping logic — see
+  `docs/mvp-3rdparty-readiness-design.md` §1). Built ahead of the
+  File/directory connector below, per explicit direction — see
+  `dev_notes.md` Parked Item 6 for the Tier-ranking this deviates from.
+
+**Deferred, not yet built:**
 - **File/directory** — reads JSON-lines (or similar) files from a configured
   path, parsed via a mapping-profile layer into the event schema. No live
   infrastructure or credentials required from a design partner — they can
@@ -612,8 +634,9 @@ paths: a window update on a pull-sourced incident re-fetches from the local
   query-based pull to meaningfully stress-test the shared connector machinery
   — mapping profiles, the `ConnectorException` hierarchy, and the
   window-filter contract — that later connectors (Elasticsearch, SQL Server,
-  Seq, etc.) will reuse cheaply. See `dev_notes.md` for the full deferred
-  connector landscape and why Elasticsearch/SQL Server were moved out of MVP.
+  etc.) will reuse cheaply. See `dev_notes.md` Parked Item 6 for the full
+  deferred connector landscape and why Elasticsearch/SQL Server were moved
+  out of MVP.
 
 Windows Event Log support, if added later, should be a **File-connector
 format** (parsing exported `.evtx` files) rather than a live connector — a
