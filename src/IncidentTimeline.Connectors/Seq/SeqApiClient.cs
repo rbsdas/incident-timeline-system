@@ -18,12 +18,6 @@ public sealed class SeqApiClient(
     IOptions<SeqConnectorSettings> options,
     ILogger<SeqApiClient> logger) : ISeqApiClient
 {
-    // Seq defaults `count` to 30 when the caller omits it — passing an explicit, generously
-    // large value avoids silently truncating a real window's results. Not IOptions-configurable:
-    // the "single call returns everything" v1 simplification (dev_notes.md item T.2) just needs
-    // a value large enough not to bite in practice, not per-deployment tuning.
-    private const int EventCountPerCall = 5000;
-
     private readonly SeqConnectorSettings _settings = options.Value;
 
     public async Task<string> QueryEventsAsync(DateTime fromUtc, DateTime toUtc, CancellationToken cancellationToken)
@@ -38,7 +32,7 @@ public sealed class SeqApiClient(
         var url = $"{baseUrl}/api/events" +
             $"?fromDateUtc={Uri.EscapeDataString(fromUtc.ToString("O", CultureInfo.InvariantCulture))}" +
             $"&toDateUtc={Uri.EscapeDataString(toExclusive.ToString("O", CultureInfo.InvariantCulture))}" +
-            $"&render=true&count={EventCountPerCall}";
+            $"&render=true&count={_settings.EventCountPerCall}";
 
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
         request.Headers.Add("X-Seq-ApiKey", _settings.ApiKey);

@@ -578,7 +578,7 @@ Supports query parameter filters:
     "end":   "2024-03-15T14:25:00Z"
   },
   "connector": {
-    "type": "mongodb",              // "mongodb" | "file"
+    "type": "mongodb",              // "mongodb" | "seq"
     "collection": "app-logs"        // optional, defaults to configured default
   },
   "services": ["payment-api"],
