@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using IncidentTimeline.Connectors.Exceptions;
 using IncidentTimeline.Connectors.Models;
@@ -42,6 +43,15 @@ public class SeqEventSourceConnector(
             // server-side. See mvp-3rdparty-readiness-design.md §1's Error Handling note.
             throw new ConnectorUnavailableException("Could not reach the configured Seq instance.", ex);
         }
+        catch (InvalidOperationException ex)
+        {
+            // HttpClient throws this (not HttpRequestException) when the request URI isn't
+            // absolute and no BaseAddress is set — the shape a blank/malformed
+            // SeqConnector:BaseUrl takes. Not startup-validated (Seq is opt-in per request,
+            // same as MongoConnector), so this is only discovered on first real use.
+            throw new ConnectorUnavailableException(
+                "Could not reach the configured Seq instance — check SeqConnector:BaseUrl.", ex);
+        }
 
         List<SeqEventDto>? parsed;
         try
@@ -61,6 +71,12 @@ public class SeqEventSourceConnector(
     {
         if (string.IsNullOrWhiteSpace(dto.Timestamp))
             throw new PulledDocumentFormatException("Seq event is missing a 'Timestamp' field.");
+
+        // Presence isn't enough — validate parseability here too, matching
+        // IdentityEventMapper's validation depth for the Mongo connector, rather than
+        // deferring entirely to IngestionService.Map's downstream InvalidTimestampException.
+        if (!DateTime.TryParse(dto.Timestamp, null, DateTimeStyles.RoundtripKind, out _))
+            throw new PulledDocumentFormatException($"Seq event has an unparseable 'Timestamp' field: '{dto.Timestamp}'.");
 
         return new PulledEvent
         {

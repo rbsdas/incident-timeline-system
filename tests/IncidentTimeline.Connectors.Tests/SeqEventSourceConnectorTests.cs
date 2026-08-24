@@ -189,6 +189,29 @@ public class SeqEventSourceConnectorTests
     }
 
     [Fact]
+    public async Task PullEventsAsync_UnparseableTimestamp_ThrowsPulledDocumentFormatException()
+    {
+        var client = ClientReturning(EventJson(timestamp: "not-a-real-timestamp"));
+        var sut = CreateSut(client);
+
+        await Assert.ThrowsAsync<PulledDocumentFormatException>(() => sut.PullEventsAsync(Window, null));
+    }
+
+    [Fact]
+    public async Task PullEventsAsync_InvalidBaseUrl_ThrowsConnectorUnavailableException()
+    {
+        var client = new Mock<ISeqApiClient>();
+        client
+            .Setup(c => c.QueryEventsAsync(It.IsAny<DateTime>(), It.IsAny<DateTime>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException(
+                "An invalid request URI was provided. Either the request URI must be an " +
+                "absolute URI or BaseAddress must be set."));
+        var sut = CreateSut(client);
+
+        await Assert.ThrowsAsync<ConnectorUnavailableException>(() => sut.PullEventsAsync(Window, null));
+    }
+
+    [Fact]
     public async Task PullEventsAsync_ConnectionFailure_ThrowsConnectorUnavailableException()
     {
         var client = new Mock<ISeqApiClient>();
