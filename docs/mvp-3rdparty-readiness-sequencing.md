@@ -27,8 +27,8 @@ why it's questioned rather than just postponed).
 | Item | Depends on | Parallel group | Est. time (v1, trimmed) | Status |
 |---|---|---|---|---|
 | Seq connector | none | 1 | ~0.7–0.8d | Done — implemented, 21 unit tests passing, manual smoke test against a real `datalust/seq` instance passed 2026-08-24 |
-| Caddy / TLS | none — includes its own placeholder `client/` scaffold, so it builds and is verifiable standalone without waiting on the React SPA | 2 | ~1–1.5d | Not started |
-| React SPA | Caddy/TLS for the production same-origin path (no CORS code needed); can be developed standalone against `localhost:5000` in the meantime | 3 | ~2d | Not started |
+| React SPA | none — builds `client/` from scratch; targets `localhost:5000` in dev via a Vite dev-server proxy (`client/vite.config.ts`), no backend CORS change | 2 | ~2d | Not started |
+| Caddy / TLS | React SPA (§3) — targets the real `client/` app built there; **decided 2026-08-24 to sequence after the SPA instead of before it**, so no placeholder `client/` scaffold is needed | 3 | ~1–1.5d | Not started |
 | RAG (Qdrant + Voyage AI) | none | 3 | ~3–3.3d | Not started |
 
 Estimates anchored against this project's own historical day-estimates
@@ -38,9 +38,21 @@ elsewhere, and expect Seq/Caddy in particular to move once there's real contact 
 Seq's actual API and real DNS/cert behavior.
 
 **Sequencing:** Group 1 (Seq connector) first, per explicit request — fully independent of
-the other three. Group 2 (Caddy/TLS) next — a shared dependency for what follows (Caddy's
-same-origin proxy removes the need for CORS code). Group 3 (React SPA, RAG) run in
-parallel after that — disjoint files, no shared dependency between them.
+the other three. Group 2 (React SPA) next — builds `client/` from scratch, developed and
+tested against `localhost:5000` directly via `client/vite.config.ts`'s dev-server proxy; no
+dependency on Caddy/TLS. Group 3 (Caddy/TLS, RAG) run in parallel after that — Caddy/TLS
+targets the now-real `client/` app from Group 2 (no placeholder scaffold needed, per the
+2026-08-24 reordering decision), RAG has no dependency on either — disjoint files, no shared
+dependency between the two Group 3 items.
+
+**Confirmed 2026-08-24: merging React SPA to `main` does not put it live on the EC2 demo.**
+`docker-compose.yml` has no service that builds or serves `client/` until Caddy/TLS adds one
+— the EC2 auto-deploy pipeline (`.github/workflows/deploy.yml`'s `git pull && docker compose
+up -d --build`) runs against the same compose file it always has, so the merged `client/`
+directory sits unreferenced in the repo until Caddy/TLS lands. React SPA development and
+testing happen entirely locally against `localhost:5000` (via the Vite proxy, or an SSH
+tunnel to the EC2 API per `dev_notes.md` Parked Item 4's existing cross-machine-demo
+guidance) — nothing user-facing changes on the live demo box until the Caddy/TLS item ships.
 
 **Known tradeoff, recorded deliberately:** choosing Seq deviates from Parked Item 6's Tier
 ranking (see `dev_notes.md` Parked Item 6). Note on Parked Item 9: this item's v1 scope

@@ -212,14 +212,12 @@ Parked Item 4 for the full reasoning trail.
   `{$SITE_DOMAIN:localhost}` falls back to Caddy's local/internal cert when no domain is
   set.
 - `client/Dockerfile` — multi-stage: `node:20-alpine` build → `caddy:2-alpine` runtime,
-  copies the built SPA to `/srv` and the `Caddyfile` in (see §3, React SPA).
-- **Placeholder `client/` scaffold** — a minimal `client/package.json` (a no-op `build`
-  script that copies a static `index.html` into `dist/`) and a one-line `index.html`,
-  shipped as part of *this* item, not the React SPA item. Without this, `client/Dockerfile`'s
-  `COPY client/package.json ... / RUN npm ci` fails outright if this item lands before the
-  real React app exists. The placeholder makes this item buildable and verifiable
-  (`https://localhost` serves *something*) standalone; the React SPA item later replaces
-  the placeholder's contents wholesale, with no structural change to the Dockerfile.
+  copies the built SPA to `/srv` and the `Caddyfile` in (see §3, React SPA). **Sequencing
+  note (revised):** this item now lands *after* the React SPA item (§3) — see
+  `mvp-3rdparty-readiness-sequencing.md` for the reordering rationale — so `client/` already
+  contains the real Vite build by the time this Dockerfile is written. No placeholder
+  scaffold is needed; `COPY client/package.json ... / RUN npm ci` targets the real app
+  directly.
 - `docker-compose.override.yml.example` (or a Compose profile, e.g.
   `caddy: profiles: ["with-caddy"]`) — makes Caddy optional for local dev. Plain
   `docker-compose up` should never have to route through the proxy; `localhost:5000` is
@@ -274,12 +272,29 @@ plaintext-HTTP assumption; `README.md` gains `SITE_DOMAIN` in the `.env` var lis
 Matches the locked "React, not Blazor" decision, at minimal scope, additive-only (no
 backend DTO changes needed — existing DTOs already fit).
 
-**Location:** top-level `client/` (Vite + React + TypeScript) — replaces §2's placeholder
-scaffold wholesale.
+**Location:** top-level `client/` (Vite + React + TypeScript), built from scratch. **Ships
+before Caddy/TLS (§2), not after** — see `mvp-3rdparty-readiness-sequencing.md` for the
+reordering rationale; §2's Dockerfile targets this app once it already exists, so there's no
+placeholder scaffold to replace.
 
-**Scope (in), v1 trimmed to read-only:** API-key entry (stored `localStorage`, attached as
-`X-Api-Key`), incident list (`GET /incidents`), incident detail (`GET /incidents/{id}` —
+**Local dev — no CORS:** `client/vite.config.ts` adds a dev-server proxy
+(`server.proxy: { '/api': 'http://localhost:5000' } }`) so `api/client.ts`'s `"/api"`-relative
+base works identically against the real backend in dev and against Caddy in production, with
+**no `AddCors`/`UseCors` change in `Program.cs`** — a deliberate choice to keep this item's
+backend footprint at zero.
+
+**Scope (in), v1 trimmed to read-only:** API-key entry (stored in `sessionStorage`, attached
+as `X-Api-Key`), incident list (`GET /incidents`), incident detail (`GET /incidents/{id}` —
 timeline + mode-aware AI result rendering for confident/humble/unavailable).
+**`sessionStorage`, not `localStorage`, deliberately:** this key is a single shared bearer
+credential for the entire backend (no per-user scoping, no server-side revocation — see
+`dev_notes.md` Parked Item 4), so anything that persists it indefinitely (`localStorage`)
+widens an XSS/dependency-compromise exposure window to "until someone manually rotates the
+key." `sessionStorage` clears on tab close, trading a small UX cost (re-enter the key next
+session) for bounding that exposure to the current tab's lifetime — reasonable given this v1
+has no CSP or dependency-audit step yet. Revisit toward `localStorage` (or a real
+session/cookie model) only if real third-party usage shows the re-entry friction actually
+matters.
 
 **Scope (out, flagged not silently dropped):** severity/notes editing
 (`PATCH /incidents/{id}`) and the new-reconstruction form
@@ -289,32 +304,56 @@ no UI for `POST /events/ingest` or `POST /incidents/reconstruct/pull` — same r
 Worth a sanity check on the pull-reconstruct form specifically once the Seq connector
 exists.
 
+**`LoginPage` — validate-then-store, not store-then-try:** on submit, `LoginPage` fires a
+real `GET /incidents` with the entered key *before* saving anything to `ApiKeyContext`/
+`sessionStorage`. A `401` shows an inline "invalid key" error on the form itself and stores
+nothing; only a successful response stores the key and redirects to `IncidentListPage`. This
+was deliberately chosen over the alternative (store immediately, let the first real page's
+fetch fail and bounce back via `api/client.ts`'s existing 401 handler) because that
+alternative gives no visible reason for the bounce — the user just lands back on the login
+screen with no explanation. No new endpoint needed; this reuses `GET /incidents` purely as a
+validation probe.
+
 **Structure:**
 ```
-client/src/
-  api/client.ts        // fetch wrapper, base "/api", attaches X-Api-Key, 401 -> clear key + redirect
-  api/types.ts         // TS mirrors of IncidentSummaryDto, ReconstructResponse, TimelineEventDto,
-                        // EventDetailDto, AIResult (3-mode)
-  auth/ApiKeyContext.tsx, auth/RequireApiKey.tsx
-  pages/LoginPage.tsx, IncidentListPage.tsx, IncidentDetailPage.tsx
-  components/TimelineView.tsx, AIResultPanel.tsx (branches on ai.mode)
+client/
+  vite.config.ts      // dev-server proxy: '/api' -> http://localhost:5000 (no backend CORS needed)
+  src/
+    api/client.ts        // fetch wrapper, base "/api", attaches X-Api-Key, 401 -> clear key + redirect
+    api/types.ts         // TS mirrors of IncidentSummaryDto, ReconstructResponse, TimelineEventDto,
+                          // EventDetailDto, AIResult (3-mode)
+    auth/ApiKeyContext.tsx, auth/RequireApiKey.tsx   // ApiKeyContext persists to sessionStorage
+    pages/LoginPage.tsx, IncidentListPage.tsx, IncidentDetailPage.tsx
+    components/TimelineView.tsx, AIResultPanel.tsx (branches on ai.mode)
 ```
 DTO field casing: ASP.NET Core's default camelCase `System.Text.Json` applies (no override
 in `Program.cs`) — TS types mirror that directly, matching `api-spec.md`.
 
 **Testing:** Vitest + React Testing Library, colocated `*.test.tsx`. Minimum:
 `api/client.ts` (header/401 handling), `AIResultPanel` (mode branching), `ApiKeyContext`
-(persistence). Full e2e explicitly out of scope for this pass.
+(persistence, `sessionStorage`), `TimelineView` (renders events in chronological order —
+render-layer analog of CLAUDE.md's Testing Rules backend invariant "events returned in
+chronological order"). Full e2e explicitly out of scope for this pass.
 
 **CI:** `.github/workflows/ci.yml` only runs `dotnet test` today — add a `client-test` job
 (`actions/setup-node@v4`, `npm ci`, `npm test`, `npm run build`) in the same PR that
 introduces the real `client/` app, or a broken React build ships silently.
 
-**Docs to update when this ships:** `dev_notes.md` Locked Decisions/Stage Summary — this
-deliberately pulls the React dashboard forward from its documented "Scaling Phase 1" slot
-(`design_document.md` §11); `CLAUDE.md`'s "Out of Scope for POC — Do Not Implement Early"
-list names "React dashboard (Scaling Phase 1)" verbatim — add a dated note there too, since
-CLAUDE.md states it overrides default behavior for any session working this repo.
+**Docs to update when this ships (Documentation Scope Rule):** this deliberately pulls the
+React dashboard forward from its documented "Scaling Phase 1" slot, which is a locked
+decision in three places — all three need a dated note, not just one:
+- `CLAUDE.md`'s Locked Decisions table, `Frontend` row (`React at Scaling Phase 1 — not
+  Blazor`), **and** its "Out of Scope for POC — Do Not Implement Early" list, which names
+  "React dashboard (Scaling Phase 1)" verbatim — CLAUDE.md states it overrides default
+  behavior for any session working this repo, so both mentions need updating, not just the
+  list.
+- `design_document.md` §3 Locked Decisions row (`Frontend | React — Scaling Phase 1`).
+- `design_document.md` §11's Scaling Phase 1 feature table (`#18 React dashboard`) — mark
+  delivered early via this item, matching the phrasing `dev_notes.md`'s Stage Summary
+  already uses ("React dashboard delivered early via the 3rd-Party Readiness stage's React
+  SPA").
+- `dev_notes.md` Locked Decisions/Stage Summary (already phrased this way — verify it stays
+  accurate once this ships).
 
 ---
 
