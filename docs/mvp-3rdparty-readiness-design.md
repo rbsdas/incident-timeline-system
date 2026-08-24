@@ -138,7 +138,13 @@ needed, confirmed by the existing keyed-DI resolver pattern.
 
 **docker-compose (local dev/manual testing only):** add a `seq` service (`datalust/seq`,
 `ACCEPT_EULA=Y`, no host port publish beyond what's needed for local testing) so manual
-verification doesn't depend on an external Seq instance.
+verification doesn't depend on an external Seq instance. **Real-instance gotcha found during
+the manual smoke test (not knowable from the API docs alone):** newer Seq server versions
+refuse to start at all without either `SEQ_FIRSTRUN_ADMINPASSWORD` or
+`SEQ_FIRSTRUN_NOAUTHENTICATION` set on first run — the container crash-loops with
+`InvalidOperationException: No default admin password was supplied` otherwise. Set
+`SEQ_FIRSTRUN_NOAUTHENTICATION: "True"` alongside `ACCEPT_EULA` (local dev/testing only,
+same as `ACCEPT_EULA` itself — a real deployment would set an admin password instead).
 
 **Tests** (`tests/IncidentTimeline.Connectors.Tests/`):
 - `SeqEventSourceConnectorTests.cs` — unit, mocked `ISeqApiClient`: level→type mapping,
@@ -155,7 +161,18 @@ verification doesn't depend on an external Seq instance.
   docker-compose-backed `IAsyncLifetime` seed/cleanup against a real Seq instance). Same
   exemption this codebase already gives `AnthropicMessagesClient` (thin HTTP adapter, no
   branching logic) — verify with one manual smoke test against a real Seq instance before
-  merge instead. See "For Later" below.
+  merge instead. See "For Later" below. **Manual smoke test passed 2026-08-24** against a
+  real `datalust/seq:latest` container: 10 CLEF-posted test events
+  (`seed/seq_smoke_test_events.clef`, covering all five Seq levels, both services, a
+  missing-`Service`-property event, and a message padded past `MaxMessageChars`) pulled
+  correctly end-to-end via `POST /incidents/reconstruct/pull` with `connector.type: "seq"` —
+  level collapsing, service extraction (including the empty-string case), message
+  truncation with the marker, `source`/`anomaly` fixed values, and dedup on re-pull
+  (`eventCount` stayed 10, not 20, on a second pull of the same window) all confirmed
+  against real HTTP/JSON, not just mocks. Also confirmed the `/api/events` response shape
+  (bare JSON array, `Properties` as `[{Name,Value}]`, `RenderedMessage` field name) matches
+  `SeqEventDto`/`SeqPropertyDto` exactly, validating the earlier source-level verification
+  against `datalust/seq-api`.
 
 **Docs to update when this ships (Documentation Scope Rule):** `api-spec.md`'s
 `connector.type` enum row (currently `mongodb`-only) gains `seq`; `dev_notes.md` Parked

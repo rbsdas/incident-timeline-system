@@ -26,7 +26,7 @@ why it's questioned rather than just postponed).
 
 | Item | Depends on | Parallel group | Est. time (v1, trimmed) | Status |
 |---|---|---|---|---|
-| Seq connector | none | 1 | ~0.7–0.8d | Implemented — manual smoke test against a real Seq instance still pending before merge |
+| Seq connector | none | 1 | ~0.7–0.8d | Done — implemented, 21 unit tests passing, manual smoke test against a real `datalust/seq` instance passed 2026-08-24 |
 | Caddy / TLS | none — includes its own placeholder `client/` scaffold, so it builds and is verifiable standalone without waiting on the React SPA | 2 | ~1–1.5d | Not started |
 | React SPA | Caddy/TLS for the production same-origin path (no CORS code needed); can be developed standalone against `localhost:5000` in the meantime | 3 | ~2d | Not started |
 | RAG (Qdrant + Voyage AI) | none | 3 | ~3–3.3d | Not started |

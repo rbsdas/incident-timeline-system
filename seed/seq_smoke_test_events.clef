@@ -1,0 +1,10 @@
+{"@t":"2026-03-15T15:00:05.0000000Z","@mt":"Application started via Seq smoke test.","@l":"Information","Service":"payment-api"}
+{"@t":"2026-03-15T15:00:12.0000000Z","@mt":"Worker started via Seq smoke test.","@l":"Information","Service":"order-processor"}
+{"@t":"2026-03-15T15:02:00.0000000Z","@mt":"Queue depth climbing: 45 messages pending.","@l":"Warning","Service":"order-processor"}
+{"@t":"2026-03-15T15:02:30.0000000Z","@mt":"Payment gateway timeout after 5000ms.","@l":"Error","Service":"payment-api"}
+{"@t":"2026-03-15T15:03:00.0000000Z","@mt":"Unhandled exception while processing order batch.","@l":"Fatal","Service":"order-processor"}
+{"@t":"2026-03-15T15:03:15.0000000Z","@mt":"Retrying downstream call, attempt 2 of 3.","@l":"Debug","Service":"payment-api"}
+{"@t":"2026-03-15T15:04:00.0000000Z","@mt":"Event with no Service property present at all — should map to an empty service string, not an error.","@l":"Information"}
+{"@t":"2026-03-15T15:05:00.0000000Z","@mt":"Downstream inventory-service call failed with connection reset; retry attempted; Downstream inventory-service call failed with connection reset; retry attempted; Downstream inventory-service call failed with connection reset; retry attempted; Downstream inventory-service call failed with connection reset; retry attempted; Downstream inventory-service call failed with connection reset; retry attempted; Downstream inventory-service call failed with connection reset; retry attempted; Downstream inventory-service call failed with connection reset; retry attempted.","@l":"Error","Service":"payment-api"}
+{"@t":"2026-03-15T15:08:00.0000000Z","@mt":"Recovery confirmed. All health checks passing.","@l":"Information","Service":"payment-api"}
+{"@t":"2026-03-15T15:08:05.0000000Z","@mt":"Recovery confirmed. Queue depth back to baseline.","@l":"Information","Service":"order-processor"}

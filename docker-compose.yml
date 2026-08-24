@@ -18,6 +18,10 @@ services:
     restart: unless-stopped
     environment:
       ACCEPT_EULA: "Y"
+      # Local dev/manual-testing only — a real deployment would set
+      # SEQ_FIRSTRUN_ADMINPASSWORD instead. Newer Seq versions fail to start
+      # without one or the other on first run.
+      SEQ_FIRSTRUN_NOAUTHENTICATION: "True"
     ports:
       - "8081:80"
 
