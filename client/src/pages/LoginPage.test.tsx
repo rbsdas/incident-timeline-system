@@ -16,7 +16,10 @@ vi.mock("../api/client", async () => {
 
 function renderLoginPage() {
   return render(
-    <MemoryRouter initialEntries={["/login"]}>
+    <MemoryRouter
+      initialEntries={["/login"]}
+      future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
+    >
       <ApiKeyProvider>
         <Routes>
           <Route path="/login" element={<LoginPage />} />

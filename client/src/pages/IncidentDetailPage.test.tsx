@@ -12,7 +12,10 @@ vi.mock("../api/client", async () => {
 
 function renderAt(incidentId: string) {
   return render(
-    <MemoryRouter initialEntries={[`/incidents/${incidentId}`]}>
+    <MemoryRouter
+      initialEntries={[`/incidents/${incidentId}`]}
+      future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
+    >
       <Routes>
         <Route path="/incidents/:incidentId" element={<IncidentDetailPage />} />
         <Route path="/incidents" element={<div>incident list</div>} />

@@ -36,7 +36,7 @@ describe("IncidentListPage", () => {
     vi.mocked(client.apiFetch).mockResolvedValue([]);
 
     render(
-      <MemoryRouter>
+      <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
         <IncidentListPage />
       </MemoryRouter>,
     );
@@ -49,7 +49,7 @@ describe("IncidentListPage", () => {
     vi.mocked(client.apiFetch).mockResolvedValue([summary({ incidentId: "inc-2024-03-15-001" })]);
 
     render(
-      <MemoryRouter>
+      <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
         <IncidentListPage />
       </MemoryRouter>,
     );
@@ -61,7 +61,7 @@ describe("IncidentListPage", () => {
     vi.mocked(client.apiFetch).mockRejectedValueOnce(new client.ApiError(500, "Internal error."));
 
     render(
-      <MemoryRouter>
+      <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
         <IncidentListPage />
       </MemoryRouter>,
     );
