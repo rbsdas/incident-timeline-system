@@ -478,7 +478,13 @@ over a real network, add a TLS-terminating reverse proxy (Caddy is the
 lowest-friction option — one extra docker-compose service, automatic
 cert via Let's Encrypt) in front of the API. This is a deployment/infra
 change, not a code change — no application-layer work needed when the
-trigger hits.
+trigger hits. → **resolved (2026-08-25):** implemented per
+`docs/mvp-3rdparty-readiness-design.md` §2 — `Caddyfile`, `client/Dockerfile`
+(multi-stage build → `caddy:2.11.4-alpine`), and a `caddy` service in
+`docker-compose.yml` fronting the API and SPA, with `api`'s and `mongodb`'s
+direct port mappings removed so TLS is enforced rather than optional.
+HTTP-01 only; DNS-01 and airgapped customers remain deferred, see the EC2
+audit and TLS/domain design review below for the full reasoning trail.
 
 **EC2 audit and TLS/domain design review (added 2026-08-20, ahead of the 3rd-Party
 Readiness stage's Caddy/TLS item):**

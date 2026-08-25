@@ -44,3 +44,19 @@ jobs:
 
       - name: Build
         run: npm run build
+
+  caddy-validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate docker-compose.yml
+        run: docker compose config
+        env:
+          API_KEY: placeholder
+          ANTHROPIC_API_KEY: placeholder
+          SEQ_API_KEY: placeholder
+          SITE_DOMAIN: localhost
+
+      - name: Build Caddy/SPA image
+        run: docker build -f client/Dockerfile .

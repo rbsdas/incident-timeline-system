@@ -28,6 +28,11 @@ or NServiceBus as queue infrastructure.
 ## 2. Architecture overview
 
 ```
+                    Caddy (TLS-terminating reverse proxy, :80/:443)
+                    ├── /api/*  ──▶ api:8080 (reverse proxy, path stripped)
+                    └── /*      ──▶ React SPA static build (/srv, SPA fallback)
+                              │
+                              ▼
 Data Sources
   ├── Logs (push / pull)
   ├── Deployment signals (push / pull)
@@ -54,6 +59,13 @@ Data Sources
           │  LLM API (Anthropic)    │
           └─────────────────────────┘
 ```
+
+Caddy is the sole entry point in production — `api` and `mongodb` no longer
+publish ports directly (see `docs/mvp-3rdparty-readiness-design.md` §2).
+HTTP-01 ACME via Let's Encrypt when `SITE_DOMAIN` is set; falls back to
+Caddy's own local/internal cert otherwise. Local dev can bypass Caddy via
+`docker-compose.override.yml` (see repo root
+`docker-compose.override.yml.example`).
 
 **Hard boundary:** the deterministic pipeline (ingestion → normalization →
 reconstruction) is fully rule-based and auditable. Given the same inputs it
