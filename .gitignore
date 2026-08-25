@@ -15,6 +15,11 @@ obj/
 ## Docker volumes
 mongo_data/
 
+## Node / client
+client/node_modules/
+client/dist/
+client/*.tsbuildinfo
+
 ## Local secrets
 .env
 

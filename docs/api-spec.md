@@ -10,6 +10,12 @@
 http://localhost:5000
 ```
 
+**Consumers:** a read-only React SPA (`client/`) is a first-party consumer of this API as
+of 2026-08-25, added ahead of its originally-planned Scaling Phase 1 slot — see
+`docs/mvp-3rdparty-readiness-design.md` §3. It calls only the endpoints documented below
+(no new endpoints, fields, or error codes were added for it) via a same-origin `/api`
+relative path, proxied to this base URL in dev and by Caddy in production.
+
 ---
 
 ## Authentication

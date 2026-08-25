@@ -10,9 +10,12 @@ Cause (TTRC).
 POC pipeline (ingestion → normalization → reconstruction → REST API) is
 complete; MVP work has started landing incrementally on top of it —
 `ISanitizationService` has full PII scrubbing, `IIncidentAIService` has a
-real Anthropic-backed implementation, and `IIncidentContextRetriever` has a
-static curated-corpus implementation (see Key Interfaces below). Still no
-frontend, no auth.
+real Anthropic-backed implementation, `IIncidentContextRetriever` has a
+static curated-corpus implementation (see Key Interfaces below), and API key
+authentication is live. 3rd-Party Readiness stage (2026-08-25): a read-only
+React SPA (`client/`) — LoginPage, IncidentListPage, IncidentDetailPage —
+was pulled forward from its originally-planned Scaling Phase 1 slot; see the
+Frontend row below and `docs/mvp-3rdparty-readiness-design.md` §3.
 
 ## Architecture
 Data Sources → .NET Backend (Ingestion → Normalization → Chronological
@@ -33,7 +36,7 @@ it must never be part of the reconstruction itself.
 | AI Provider (MVP+) | Anthropic SDK behind `IIncidentAIService` interface — Claude Sonnet 5 |
 | Deployment | Docker / docker-compose — self-hosted, no vendor lock-in |
 | Auth (MVP) | API key via `X-Api-Key` header — no JWT until multi-user needed |
-| Frontend | React at Scaling Phase 1 — not Blazor |
+| Frontend | React — not Blazor. Read-only v1 (`client/`) shipped 2026-08-25 via the 3rd-Party Readiness stage, pulled forward from its originally-planned Scaling Phase 1 slot; severity/notes editing and the reconstruct form are still deferred there. |
 | LLM call location | Stays in .NET — Python microservice extraction at Scaling Phase 2 only |
 | Timeline storage | Never embedded in incident document — assembled at query time from events collection |
 | Event-to-incident relationship | Re-query by window at read time — events are never tagged with incidentId |
@@ -231,7 +234,7 @@ current window, even after a window update.
 - Queue depth as third source (MVP)
 - Full PII scrubbing in ISanitizationService (MVP)
 - API key authentication (MVP)
-- React dashboard (Scaling Phase 1)
+- React dashboard (Scaling Phase 1) — **superseded 2026-08-25:** a read-only v1 shipped early via the 3rd-Party Readiness stage; see the Locked Decisions `Frontend` row above. The PATCH/notes-editing and reconstruct-form UI remain out of scope.
 - Qdrant / RAG / vector embeddings (Scaling Phase 1)
 - Rule-based anomaly detection (Scaling Phase 1)
 - Python microservice (Scaling Phase 2)
