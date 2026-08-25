@@ -211,18 +211,33 @@ Parked Item 4 for the full reasoning trail.
   SPA's fetch base URL is `/api`. `try_files ... /index.html` is the SPA-routing fallback.
   `{$SITE_DOMAIN:localhost}` falls back to Caddy's local/internal cert when no domain is
   set.
-- `client/Dockerfile` — multi-stage: `node:20-alpine` build → `caddy:2-alpine` runtime,
-  copies the built SPA to `/srv` and the `Caddyfile` in (see §3, React SPA). **Sequencing
+- `client/Dockerfile` — multi-stage: `node:20-alpine` build → `caddy:2.11.4-alpine` runtime,
+  copies the built SPA to `/srv` and the `Caddyfile` in (see §3, React SPA). **Pinned to a
+  specific patch, not the floating `2-alpine`/`latest` tag** — same discipline as
+  `mongo:7.0`/`qdrant/qdrant:v1.12.1` elsewhere in this doc, for reproducible builds and to
+  keep any change in Caddy's automatic-HTTPS/ACME behavior an explicit, reviewed bump rather
+  than something that silently rides in on an unrelated redeploy. **Bump deliberately, not
+  automatically:** re-pin periodically by hand (or via Dependabot/Renovate if one gets
+  configured for this repo later) rather than reverting to a floating tag to "auto-get"
+  security fixes — Alpine-based images currently have a known gap where OS-level CVE patches
+  lag behind a docker-library rebuild regardless of which specific tag is pinned, so a
+  deliberate, reviewed bump is the more honest fix either way. **Sequencing
   note (revised):** this item now lands *after* the React SPA item (§3) — see
   `mvp-3rdparty-readiness-sequencing.md` for the reordering rationale — so `client/` already
   contains the real Vite build by the time this Dockerfile is written. No placeholder
   scaffold is needed; `COPY client/package.json ... / RUN npm ci` targets the real app
   directly.
-- `docker-compose.override.yml.example` (or a Compose profile, e.g.
-  `caddy: profiles: ["with-caddy"]`) — makes Caddy optional for local dev. Plain
-  `docker-compose up` should never have to route through the proxy; `localhost:5000` is
-  already within the documented safe auth scope (`dev_notes.md` Parked Item 4), so local
-  iteration shouldn't be forced through TLS.
+- `docker-compose.override.yml.example` — copy to `docker-compose.override.yml`
+  (gitignored) to restore direct `:5000` access and drop `caddy`, for developers who
+  prefer that over TLS during local iteration. **Decided 2026-08-25: override file, not
+  a Compose profile** — `caddy` is always-on in the base `docker-compose.yml`, so EC2's
+  `git pull && docker compose up -d --build` needs no `deploy.yml`/`.env` change to start
+  it. This does **not** require a domain either way: `SITE_DOMAIN` unset falls back to
+  Caddy's own local self-signed cert (`{$SITE_DOMAIN:localhost}` below), so plain
+  `docker-compose up` with no override file already serves `https://localhost` with zero
+  domain/DNS involved — the override file's only purpose is restoring the old
+  *unencrypted* direct-port path for those who want to skip TLS entirely, not making a
+  domain available.
 
 **`docker-compose.yml` changes:**
 - Add a `caddy` service (build context = repo root, `dockerfile: client/Dockerfile`),
@@ -234,11 +249,37 @@ Parked Item 4 for the full reasoning trail.
   Caddy-optional override above, or by temporarily re-adding the port mapping locally.)
 - **Remove `mongodb`'s `ports: "27017:27017"`** — unnecessary public exposure; `api`
   already reaches it via the internal `mongodb:27017` DNS name.
-- Add `Voyage__ApiKey`, `Qdrant__Host`, `Qdrant__Port` env vars to `api` (see §4, RAG).
+- RAG (§4) is sequenced after this item, not in parallel (decided 2026-08-25) —
+  its own `docker-compose.yml`/env-var changes land in a separate, later PR with
+  nothing to coordinate here.
+- **Known gap, not blocking:** `caddy`'s `depends_on: api` (Compose default, no
+  `condition: service_healthy`) only waits for the container to start, not for
+  Kestrel to actually be listening — the same pre-existing gap `api`'s own
+  `depends_on: [mongodb, seq]` already has. Caddy's `reverse_proxy` self-heals
+  (transient `502`s until the upstream binds), so this doesn't block the item,
+  but it's worth naming explicitly now that direct port access — the fallback
+  that previously masked slow API startup — is going away.
 
 **`.github/workflows/deploy.yml`:** no change — `git pull && docker compose up -d --build`
 already picks up the new service. Only requirement is the EC2 host's `.env` gaining
-`SITE_DOMAIN=<real domain>` (and `VOYAGE_API_KEY` for §4).
+`SITE_DOMAIN=<real domain>` (and `VOYAGE_API_KEY` for §4). **Confirmed safe under the
+override-file decision above** — `caddy` is always-on in the base compose file, so no
+`COMPOSE_PROFILES` or other flag is needed for it to start on EC2.
+
+**CI:** `.github/workflows/ci.yml` gains a step validating the new artifacts before
+merge — `docker compose config` to catch Compose/YAML errors, plus a `docker build
+-f client/Dockerfile .` (or equivalent) to prove the Caddy image actually builds.
+Without this, a broken `Caddyfile` or `client/Dockerfile` only surfaces at EC2 deploy
+time. Matches the precedent the React SPA item already set with its own `client-test`
+CI job.
+
+**Testing:** this item introduces no C#/TypeScript application code — `Caddyfile`,
+`client/Dockerfile`, and the `docker-compose.yml` changes are infrastructure
+configuration, not a testable component under `CLAUDE.md`'s Testing Rules. Verified
+instead via the staged manual testing sequence below and the shared `## Verification`
+section's local/production e2e checks — the same exemption category already applied to
+`SeqApiClient`/`VoyageEmbeddingsClient` (thin adapters, no branching logic), extended
+here to "no application code at all."
 
 **Operational prerequisites (outside the repo):**
 - DNS A record for the chosen domain → EC2 public IP, resolving *before* first Caddy

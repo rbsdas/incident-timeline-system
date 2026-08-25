@@ -29,7 +29,7 @@ why it's questioned rather than just postponed).
 | Seq connector | none | 1 | ~0.7–0.8d | Done — implemented, 21 unit tests passing, manual smoke test against a real `datalust/seq` instance passed 2026-08-24 |
 | React SPA | none — builds `client/` from scratch; targets `localhost:5000` in dev via a Vite dev-server proxy (`client/vite.config.ts`), no backend CORS change | 2 | ~2d | Done — implemented, 28 Vitest tests passing, `npm run build` verified. LoginPage, IncidentListPage, IncidentDetailPage only (read-only v1); PATCH/reconstruct UI deferred per "For Later." |
 | Caddy / TLS | React SPA (§3) — targets the real `client/` app built there; **decided 2026-08-24 to sequence after the SPA instead of before it**, so no placeholder `client/` scaffold is needed | 3 | ~1–1.5d | Not started |
-| RAG (Qdrant + Voyage AI) | none | 3 | ~3–3.3d | Not started |
+| RAG (Qdrant + Voyage AI) | Caddy/TLS (§2) — decided 2026-08-25 to sequence after it rather than run in parallel, specifically to avoid both items editing `docker-compose.yml`/`.env`/README's env-var lists at the same time | 4 | ~3–3.3d | Not started |
 
 Estimates anchored against this project's own historical day-estimates
 (`design_document.md` §11) for comparable-complexity work, not a generic figure — treat as
@@ -40,10 +40,11 @@ Seq's actual API and real DNS/cert behavior.
 **Sequencing:** Group 1 (Seq connector) first, per explicit request — fully independent of
 the other three. Group 2 (React SPA) next — builds `client/` from scratch, developed and
 tested against `localhost:5000` directly via `client/vite.config.ts`'s dev-server proxy; no
-dependency on Caddy/TLS. Group 3 (Caddy/TLS, RAG) run in parallel after that — Caddy/TLS
-targets the now-real `client/` app from Group 2 (no placeholder scaffold needed, per the
-2026-08-24 reordering decision), RAG has no dependency on either — disjoint files, no shared
-dependency between the two Group 3 items.
+dependency on Caddy/TLS. Group 3 (Caddy/TLS) next — targets the now-real `client/` app from
+Group 2 (no placeholder scaffold needed, per the 2026-08-24 reordering decision). Group 4
+(RAG) last, after Caddy/TLS lands — **decided 2026-08-25: no longer parallel with Caddy/TLS**,
+specifically so RAG's own `docker-compose.yml`/env-var/README changes never race Caddy/TLS's.
+RAG has no other dependency — disjoint files from everything else.
 
 **Confirmed 2026-08-24: merging React SPA to `main` does not put it live on the EC2 demo.**
 `docker-compose.yml` has no service that builds or serves `client/` until Caddy/TLS adds one
