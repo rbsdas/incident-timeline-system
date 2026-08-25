@@ -19,6 +19,7 @@ mongo_data/
 client/node_modules/
 client/dist/
 client/*.tsbuildinfo
+client/.vite/
 
 ## Local secrets
 .env
