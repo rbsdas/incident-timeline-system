@@ -244,6 +244,19 @@ Parked Item 4 for the full reasoning trail.
   publishing `80:80`/`443:443`, `SITE_DOMAIN` env var, `caddy_data`/`caddy_config` named
   volumes (cert persistence — losing `caddy_data` forces Let's Encrypt re-issuance and
   risks rate limits), `depends_on: api`.
+- **`SITE_DOMAIN: ${SITE_DOMAIN:-localhost}`, not bare `${SITE_DOMAIN}` (fixed
+  2026-08-25):** Compose interpolates an unset `${SITE_DOMAIN}` to an *explicit* empty
+  string rather than leaving the container's env var absent, which defeated the
+  Caddyfile's own `{$SITE_DOMAIN:localhost}` default (that placeholder only fires on a
+  truly-absent variable) and crash-looped `caddy` on the documented zero-config path. The
+  default now lives at the Compose layer, which is the layer that actually sees "unset" —
+  see `dev_notes.md`'s Caddy/TLS post-merge fix note for the full failure mode.
+- `healthcheck:` on `caddy` — `wget --spider http://127.0.0.1:2019/config/` against
+  Caddy's admin API (deliberately `127.0.0.1`, not `localhost`: Alpine's musl resolver
+  tries `::1` first and Caddy's admin listener is IPv4-only, so `localhost` connects
+  nowhere and false-fails the check even when Caddy is healthy). Gives `docker compose ps`
+  and orchestration an automated signal instead of requiring a log read to notice a
+  crash loop.
 - **Remove `api`'s `ports: "5000:8080"`** — once Caddy fronts it, direct plaintext access
   must go away or TLS is optional, not enforced. (Kept reachable for local dev via the
   Caddy-optional override above, or by temporarily re-adding the port mapping locally.)
@@ -266,18 +279,27 @@ already picks up the new service. Only requirement is the EC2 host's `.env` gain
 override-file decision above** — `caddy` is always-on in the base compose file, so no
 `COMPOSE_PROFILES` or other flag is needed for it to start on EC2.
 
-**CI:** `.github/workflows/ci.yml` gains a step validating the new artifacts before
-merge — `docker compose config` to catch Compose/YAML errors, plus a `docker build
--f client/Dockerfile .` (or equivalent) to prove the Caddy image actually builds.
-Without this, a broken `Caddyfile` or `client/Dockerfile` only surfaces at EC2 deploy
-time. Matches the precedent the React SPA item already set with its own `client-test`
-CI job.
+**CI:** `.github/workflows/ci.yml` gains a `caddy-validate` job — `docker compose config`
+(with `SITE_DOMAIN=localhost` supplied) to catch Compose/YAML errors, plus a live smoke
+test (fixed 2026-08-25, replacing an earlier `docker build`-only step that proved the
+image builds but never that it runs): `docker compose up -d --build` with `SITE_DOMAIN`
+**deliberately left unset**, wait on the `caddy` healthcheck, then `curl -sk -f
+https://localhost/`. Matching the real default path here — not the CI-convenient
+`SITE_DOMAIN=localhost` case — is what would have caught the `SITE_DOMAIN`-unset crash
+loop described in `dev_notes.md` before it ever reached EC2. Matches the precedent the
+React SPA item already set with its own `client-test` CI job.
 
 **Testing:** this item introduces no C#/TypeScript application code — `Caddyfile`,
 `client/Dockerfile`, and the `docker-compose.yml` changes are infrastructure
-configuration, not a testable component under `CLAUDE.md`'s Testing Rules. Verified
-instead via the staged manual testing sequence below and the shared `## Verification`
-section's local/production e2e checks — the same exemption category already applied to
+configuration, not a testable component under `CLAUDE.md`'s Testing Rules in the xUnit/
+Vitest sense. That exemption is narrower than it originally read, though: the
+`SITE_DOMAIN`-unset bug above shipped specifically because nothing — not the manual
+sequence below, not the original CI job — actually exercised the unset-variable path
+before merge, so the CI job now carries a real automated regression check for it (see
+CI above) even though it isn't an xUnit/Vitest project. Beyond that automated check,
+still verified via the staged manual testing sequence below and the shared
+`## Verification` section's local/production e2e checks — the same exemption category
+already applied to
 `SeqApiClient`/`VoyageEmbeddingsClient` (thin adapters, no branching logic), extended
 here to "no application code at all."
 

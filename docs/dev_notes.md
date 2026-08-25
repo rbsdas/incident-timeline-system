@@ -486,6 +486,34 @@ direct port mappings removed so TLS is enforced rather than optional.
 HTTP-01 only; DNS-01 and airgapped customers remain deferred, see the EC2
 audit and TLS/domain design review below for the full reasoning trail.
 
+**Post-merge fix (2026-08-25):** independent code review found the
+`SITE_DOMAIN`-unset fallback above was non-functional as shipped — not
+merely untested, actually broken on the documented zero-config default path.
+`docker-compose.yml`'s `environment: SITE_DOMAIN: ${SITE_DOMAIN}` passed an
+*explicit empty string* into the `caddy` container when `.env` omitted the
+variable, but the Caddyfile's `{$SITE_DOMAIN:localhost}` placeholder only
+applies its default when the variable is truly absent from the process
+environment — not when it's present-but-empty. An empty site-address label
+made Caddy misparse the entire Caddyfile as a global-options block (`encode`,
+`handle_path`, etc. aren't valid global options), which failed config
+adaptation and crash-looped the container under `restart: unless-stopped` —
+with no direct-port fallback left, since this same item removed `api`'s
+`5000:8080` mapping. Reproduced live via `docker compose up` with
+`SITE_DOMAIN` unset; confirmed fixed the same way. Fix: moved the default to
+the Compose layer, `SITE_DOMAIN: ${SITE_DOMAIN:-localhost}`, since Compose is
+the layer that actually observes "unset" — the Caddyfile's own placeholder
+default is now unreachable in practice but left in place as harmless
+defense-in-depth. Also added a `healthcheck:` on `caddy` (Caddy's admin API
+at `http://127.0.0.1:2019/config/` — deliberately `127.0.0.1`, not
+`localhost`: Alpine's musl resolver tries `::1` first, and Caddy's admin
+listener is IPv4-only, so `localhost` resolves but connects nowhere and the
+healthcheck fails even when Caddy is fine), and replaced
+`ci.yml`'s `docker build`-only step with a live smoke test that brings the
+full stack up with `SITE_DOMAIN` unset and asserts on the healthcheck plus a
+real HTTPS request — see `docs/mvp-3rdparty-readiness-design.md` §2 for the
+updated CI description. This class of bug now fails CI instead of only
+surfacing at EC2 deploy time.
+
 **EC2 audit and TLS/domain design review (added 2026-08-20, ahead of the 3rd-Party
 Readiness stage's Caddy/TLS item):**
 

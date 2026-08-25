@@ -57,7 +57,12 @@ services:
       - "80:80"
       - "443:443"
     environment:
-      SITE_DOMAIN: ${SITE_DOMAIN}
+      SITE_DOMAIN: ${SITE_DOMAIN:-localhost}
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://127.0.0.1:2019/config/"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
     volumes:
       - caddy_data:/data
       - caddy_config:/config
