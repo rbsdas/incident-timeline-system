@@ -402,6 +402,15 @@
   reasonable candidate to close before MVP wrap-up if time allows; safe to
   defer post-MVP otherwise, same tone as items **AA**/**AB** above — not a
   merge blocker for Feature 13's PR.
+- [ ] **AH** — `IncidentListPage`/`IncidentDetailPage`'s initial implementation
+  (React SPA, `docs/mvp-3rdparty-readiness-design.md` §3) shipped with a
+  stale-fetch race: neither page's data-loading effect guarded against a
+  slower response landing after a newer one (fast incident-to-incident
+  navigation) or after unmount, and Retry called an unguarded imperative
+  `load()` with no cancellation. Fixed before the PR was opened (`cancelled`
+  flag + a `reloadKey`-driven effect), but the fix itself has no regression
+  test — nothing simulates two out-of-order responses or an unmount-mid-fetch
+  to prove the guard actually works.
 
 ### 🟢 Resolve before Scaling Phase 1
 - [ ] **K** — Define empty window response (200 + empty timeline, incident record still created).
@@ -814,6 +823,12 @@ All conditions must be met for confident mode. Any failure → humble mode.
   substitute for this — it mocks `IPullReconstructionService` directly, so it only proves the
   controller's catch-mapping, not that the service layer actually lets the exception through
   untouched.
+- [ ] React SPA (`client/`): beyond item AH's stale-fetch-race test, three more real gaps
+  in the current 28-test suite — `apiFetch`'s no-stored-key branch (only reachable if
+  `RequireApiKey` is bypassed, e.g. cross-tab sessionStorage clearing), the `204`-response
+  branch (currently dead code, no v1 caller triggers it), and LoginPage's double-submit
+  path (button disables on `submitting`, but no debounce/cancellation on the underlying
+  `validateApiKey` call).
 
 ---
 

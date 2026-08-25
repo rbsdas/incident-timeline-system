@@ -805,6 +805,13 @@ exactly the wrong moment.
 Every component gets a parallel unit test project. No exceptions — this
 applies to POC, MVP, Scaling, and all future components.
 
+**Frontend carve-out (`client/`, added 2026-08-25):** the React SPA follows
+this section's "written alongside the feature, never after" discipline, but
+via Vitest + React Testing Library with colocated `*.test.tsx` files, not a
+separate `.Tests` project or xUnit — neither applies to TypeScript. See §3
+of this document's Locked Decisions and `mvp-3rdparty-readiness-design.md`
+§3's own Testing section for the concrete test list.
+
 **Naming:** `IncidentTimeline.Ingestion` → `IncidentTimeline.Ingestion.Tests`
 
 **Rules:**
@@ -939,21 +946,31 @@ In production ingestion it is optional and ignored if absent.
 /
 ├── src/
 │   ├── IncidentTimeline.Api/
+│   ├── IncidentTimeline.Core/            (AIResult, IncidentEvent, Incident — dependency-free)
+│   ├── IncidentTimeline.Connectors/      (IEventSourceConnector — MongoDB, Seq)
 │   ├── IncidentTimeline.Ingestion/
 │   ├── IncidentTimeline.Normalization/
-│   └── IncidentTimeline.Reconstruction/
+│   ├── IncidentTimeline.Reconstruction/
+│   └── IncidentTimeline.Sanitization/
 ├── tests/
+│   ├── IncidentTimeline.Api.Tests/
+│   ├── IncidentTimeline.Connectors.Tests/
 │   ├── IncidentTimeline.Ingestion.Tests/
 │   ├── IncidentTimeline.Normalization.Tests/
 │   ├── IncidentTimeline.Reconstruction.Tests/
-│   └── IncidentTimeline.IntegrationTests/   (MVP — real MongoDB via docker-compose)
+│   └── IncidentTimeline.Sanitization.Tests/
+│   (IncidentTimeline.IntegrationTests — planned, not yet built; see dev_notes.md Parked Item 9)
+├── client/                               (React SPA — Vite/TS, colocated Vitest tests, see §3/§10)
 ├── seed/
 │   └── seed_events.json
 ├── docs/
 │   ├── architecture.html
 │   ├── architecture.md
+│   ├── design_document.md
 │   ├── dev_notes.md
 │   ├── product_brief.md
+│   ├── mvp-3rdparty-readiness-design.md
+│   ├── mvp-3rdparty-readiness-sequencing.md
 │   └── api-spec.md
 ├── CLAUDE.md
 ├── docker-compose.yml

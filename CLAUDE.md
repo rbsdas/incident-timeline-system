@@ -248,6 +248,13 @@ current window, even after a window update.
 Every component gets a parallel unit test project. No exceptions, including
 future components added at MVP, Scaling Phase 1, and beyond.
 
+**Frontend carve-out (`client/`, added 2026-08-25):** the React SPA follows
+the same "written alongside the feature, never after" discipline but with a
+TypeScript-native equivalent, not the .NET pattern below — Vitest + React
+Testing Library, colocated `*.test.tsx` files next to the source they test,
+no separate `.Tests` project (xUnit doesn't apply to TypeScript). See
+`docs/mvp-3rdparty-readiness-design.md` §3's own Testing section.
+
 **Project naming convention:**
 - `IncidentTimeline.Ingestion` → `IncidentTimeline.Ingestion.Tests`
 - `IncidentTimeline.Normalization` → `IncidentTimeline.Normalization.Tests`
