@@ -77,7 +77,7 @@ in the API response and can be ignored entirely.
 | Deployment | Docker / docker-compose | Self-hosted, no vendor lock-in |
 | Auth | API key (`X-Api-Key`) at MVP | YAGNI on JWT until multi-user needed. Implemented as a custom ASP.NET Core `AuthenticationHandler` scheme behind `AddAuthentication`/`AddAuthorization`'s `FallbackPolicy` (not a hand-rolled middleware or per-controller `[Authorize]`), so JWT support is additive — a second scheme — rather than a rewrite. |
 | Deployment scope — MVP | Localhost / single-machine only, no TLS | API key over plaintext HTTP is only safe with zero network transmission; see `dev_notes.md` §4 for the TLS upgrade trigger |
-| Frontend | React — Scaling Phase 1 | More marketable than Blazor |
+| Frontend | React — not Blazor | More marketable than Blazor. Read-only v1 (`client/`) shipped 2026-08-25 via the 3rd-Party Readiness stage, pulled forward from its originally-planned Scaling Phase 1 slot (Feature 18) — see §11 and `docs/mvp-3rdparty-readiness-design.md` §3. |
 | LLM call location | .NET at POC/MVP | Extract to Python microservice at Scaling Phase 2 |
 | Ingestion — POC | Push only (HTTP batch POST) | Keeps POC scope contained |
 | Ingestion — MVP | Push + pull via `IEventSourceConnector` | Pull connector abstracts source |
@@ -805,6 +805,13 @@ exactly the wrong moment.
 Every component gets a parallel unit test project. No exceptions — this
 applies to POC, MVP, Scaling, and all future components.
 
+**Frontend carve-out (`client/`, added 2026-08-25):** the React SPA follows
+this section's "written alongside the feature, never after" discipline, but
+via Vitest + React Testing Library with colocated `*.test.tsx` files, not a
+separate `.Tests` project or xUnit — neither applies to TypeScript. See §3
+of this document's Locked Decisions and `mvp-3rdparty-readiness-design.md`
+§3's own Testing section for the concrete test list.
+
 **Naming:** `IncidentTimeline.Ingestion` → `IncidentTimeline.Ingestion.Tests`
 
 **Rules:**
@@ -901,7 +908,7 @@ exists rather than from ICP analysis alone.
 | 15 | Embedding pipeline — generate + store vector embeddings | 2 |
 | 16 | RAG integration — swap `IIncidentContextRetriever`'s implementation to Qdrant-backed vector search (DI registration change only; no call-site changes) | 2 |
 | 17 | Rule-based anomaly detection — statistical flagging, configurable thresholds | 1.5 |
-| 18 | React dashboard — read-only incident viewer, deterministic/AI separation | 1.5 |
+| 18 | React dashboard — read-only incident viewer, deterministic/AI separation. **Delivered early, 2026-08-25**, via the 3rd-Party Readiness stage's React SPA (`client/`) — see `docs/mvp-3rdparty-readiness-design.md` §3. | 1.5 |
 | — | Buffer | 2 |
 | — | **Total** | **8 + 2 = 10 days** |
 
@@ -939,21 +946,31 @@ In production ingestion it is optional and ignored if absent.
 /
 ├── src/
 │   ├── IncidentTimeline.Api/
+│   ├── IncidentTimeline.Core/            (AIResult, IncidentEvent, Incident — dependency-free)
+│   ├── IncidentTimeline.Connectors/      (IEventSourceConnector — MongoDB, Seq)
 │   ├── IncidentTimeline.Ingestion/
 │   ├── IncidentTimeline.Normalization/
-│   └── IncidentTimeline.Reconstruction/
+│   ├── IncidentTimeline.Reconstruction/
+│   └── IncidentTimeline.Sanitization/
 ├── tests/
+│   ├── IncidentTimeline.Api.Tests/
+│   ├── IncidentTimeline.Connectors.Tests/
 │   ├── IncidentTimeline.Ingestion.Tests/
 │   ├── IncidentTimeline.Normalization.Tests/
 │   ├── IncidentTimeline.Reconstruction.Tests/
-│   └── IncidentTimeline.IntegrationTests/   (MVP — real MongoDB via docker-compose)
+│   └── IncidentTimeline.Sanitization.Tests/
+│   (IncidentTimeline.IntegrationTests — planned, not yet built; see dev_notes.md Parked Item 9)
+├── client/                               (React SPA — Vite/TS, colocated Vitest tests, see §3/§10)
 ├── seed/
 │   └── seed_events.json
 ├── docs/
 │   ├── architecture.html
 │   ├── architecture.md
+│   ├── design_document.md
 │   ├── dev_notes.md
 │   ├── product_brief.md
+│   ├── mvp-3rdparty-readiness-design.md
+│   ├── mvp-3rdparty-readiness-sequencing.md
 │   └── api-spec.md
 ├── CLAUDE.md
 ├── docker-compose.yml

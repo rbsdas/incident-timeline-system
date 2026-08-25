@@ -402,6 +402,15 @@
   reasonable candidate to close before MVP wrap-up if time allows; safe to
   defer post-MVP otherwise, same tone as items **AA**/**AB** above — not a
   merge blocker for Feature 13's PR.
+- [ ] **AH** — `IncidentListPage`/`IncidentDetailPage`'s initial implementation
+  (React SPA, `docs/mvp-3rdparty-readiness-design.md` §3) shipped with a
+  stale-fetch race: neither page's data-loading effect guarded against a
+  slower response landing after a newer one (fast incident-to-incident
+  navigation) or after unmount, and Retry called an unguarded imperative
+  `load()` with no cancellation. Fixed before the PR was opened (`cancelled`
+  flag + a `reloadKey`-driven effect), but the fix itself has no regression
+  test — nothing simulates two out-of-order responses or an unmount-mid-fetch
+  to prove the guard actually works.
 
 ### 🟢 Resolve before Scaling Phase 1
 - [ ] **K** — Define empty window response (200 + empty timeline, incident record still created).
@@ -733,7 +742,7 @@ narrowing scope without a record of what was considered.
 | AI Provider | Anthropic SDK — Claude Sonnet 5 | Bounded structured-generation task over a small ordered timeline; near-Opus quality at much lower cost; swappable to Opus with a one-class change behind IIncidentAIService |
 | Deployment | Docker / docker-compose | Self-hosted, no vendor lock-in |
 | Auth (MVP) | API key | Sufficient threat model at MVP, YAGNI on JWT |
-| Frontend | React (Scaling Phase 1) | More marketable than Blazor, API-first until then |
+| Frontend | React — not Blazor | More marketable than Blazor. Read-only v1 (`client/`) shipped 2026-08-25 via the 3rd-Party Readiness stage, pulled forward from its originally-planned Scaling Phase 1 slot; severity/notes editing and the reconstruct form are still deferred there. |
 | POC sources | Logs + Deployment events | Most common incident trigger pair |
 | MVP sources | Logs + Deployment only — queue deferred post-MVP (see Parked Item 7) | No real queue-data producer exists at MVP; demo narrative already works with the spike tagged as `logs` |
 | MVP pull connectors | MongoDB only (architecture proof via a separate, hand-seeded instance — not a live customer integration). File/directory connector deferred to immediately post-MVP. | Push-only isn't practical for real teams, but a live external Mongo integration requires the client to grant DB credentials/network access — too high a trust barrier for a first pull-connector demo. A self-controlled second instance proves the `IEventSourceConnector` abstraction without that barrier; File (the lower-friction, no-live-infra option) becomes the first real customer-facing connector, built right after MVP ships. |
@@ -814,6 +823,12 @@ All conditions must be met for confident mode. Any failure → humble mode.
   substitute for this — it mocks `IPullReconstructionService` directly, so it only proves the
   controller's catch-mapping, not that the service layer actually lets the exception through
   untouched.
+- [ ] React SPA (`client/`): beyond item AH's stale-fetch-race test, three more real gaps
+  in the current 28-test suite — `apiFetch`'s no-stored-key branch (only reachable if
+  `RequireApiKey` is bypassed, e.g. cross-tab sessionStorage clearing), the `204`-response
+  branch (currently dead code, no v1 caller triggers it), and LoginPage's double-submit
+  path (button disables on `submitting`, but no debounce/cancellation on the underlying
+  `validateApiKey` call).
 
 ---
 

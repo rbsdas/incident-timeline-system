@@ -21,3 +21,26 @@ jobs:
 
       - name: Test (unit tests only — integration tests need a live MongoDB)
         run: dotnet test IncidentTimeline.slnx --no-build --configuration Release --filter "Category!=Integration"
+
+  client-test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: client
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: client/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Test
+        run: npm test
+
+      - name: Build
+        run: npm run build
