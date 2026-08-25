@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { apiFetch } from "../api/client";
 import type { IncidentSummaryDto } from "../api/types";
@@ -10,20 +10,27 @@ type LoadState =
 
 export function IncidentListPage() {
   const [state, setState] = useState<LoadState>({ status: "loading" });
+  const [reloadKey, setReloadKey] = useState(0);
 
-  const load = useCallback(() => {
+  // `cancelled` guards against two races: a fetch resolving after the
+  // component unmounts, and a stale fetch resolving after a newer one
+  // (e.g. Retry clicked twice in quick succession) has already landed.
+  useEffect(() => {
+    let cancelled = false;
     setState({ status: "loading" });
     apiFetch<IncidentSummaryDto[]>("/incidents")
-      .then((incidents) => setState({ status: "ready", incidents }))
+      .then((incidents) => {
+        if (!cancelled) setState({ status: "ready", incidents });
+      })
       .catch((err: unknown) => {
+        if (cancelled) return;
         const message = err instanceof Error ? err.message : "Failed to load incidents.";
         setState({ status: "error", message });
       });
-  }, []);
-
-  useEffect(() => {
-    load();
-  }, [load]);
+    return () => {
+      cancelled = true;
+    };
+  }, [reloadKey]);
 
   return (
     <main>
@@ -34,7 +41,11 @@ export function IncidentListPage() {
       {state.status === "error" && (
         <div className="error-banner">
           {state.message}{" "}
-          <button className="btn-primary" onClick={load} style={{ marginLeft: "0.6rem" }}>
+          <button
+            className="btn-primary"
+            onClick={() => setReloadKey((key) => key + 1)}
+            style={{ marginLeft: "0.6rem" }}
+          >
             Retry
           </button>
         </div>

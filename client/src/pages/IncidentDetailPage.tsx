@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { ApiError, apiFetch } from "../api/client";
 import type { ReconstructResponse } from "../api/types";
@@ -14,13 +14,21 @@ type LoadState =
 export function IncidentDetailPage() {
   const { incidentId } = useParams<{ incidentId: string }>();
   const [state, setState] = useState<LoadState>({ status: "loading" });
+  const [reloadKey, setReloadKey] = useState(0);
 
-  const load = useCallback(() => {
+  // `cancelled` guards against two races: a fetch resolving after the
+  // component unmounts, and a fetch for a since-navigated-away-from
+  // incidentId resolving after a newer one has already landed.
+  useEffect(() => {
     if (!incidentId) return;
+    let cancelled = false;
     setState({ status: "loading" });
     apiFetch<ReconstructResponse>(`/incidents/${encodeURIComponent(incidentId)}`)
-      .then((incident) => setState({ status: "ready", incident }))
+      .then((incident) => {
+        if (!cancelled) setState({ status: "ready", incident });
+      })
       .catch((err: unknown) => {
+        if (cancelled) return;
         if (err instanceof ApiError && err.status === 404) {
           setState({ status: "not-found" });
           return;
@@ -28,11 +36,10 @@ export function IncidentDetailPage() {
         const message = err instanceof Error ? err.message : "Failed to load incident.";
         setState({ status: "error", message });
       });
-  }, [incidentId]);
-
-  useEffect(() => {
-    load();
-  }, [load]);
+    return () => {
+      cancelled = true;
+    };
+  }, [incidentId, reloadKey]);
 
   return (
     <main>
@@ -47,7 +54,11 @@ export function IncidentDetailPage() {
       {state.status === "error" && (
         <div className="error-banner">
           {state.message}{" "}
-          <button className="btn-primary" onClick={load} style={{ marginLeft: "0.6rem" }}>
+          <button
+            className="btn-primary"
+            onClick={() => setReloadKey((key) => key + 1)}
+            style={{ marginLeft: "0.6rem" }}
+          >
             Retry
           </button>
         </div>
