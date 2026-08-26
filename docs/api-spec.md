@@ -19,11 +19,13 @@ Docker):
 http://localhost:5000
 ```
 
-**Consumers:** a read-only React SPA (`client/`) is a first-party consumer of this API as
-of 2026-08-25, added ahead of its originally-planned Scaling Phase 1 slot — see
-`docs/mvp-3rdparty-readiness-design.md` §3. It calls only the endpoints documented below
-(no new endpoints, fields, or error codes were added for it) via a same-origin `/api`
-relative path, proxied to this base URL in dev and by Caddy in production.
+**Consumers:** a React SPA (`client/`) is a first-party consumer of this API, added ahead
+of its originally-planned Scaling Phase 1 slot — see `docs/mvp-3rdparty-readiness-design.md`
+§3. Read-only as of 2026-08-25; as of 2026-08-26 it also drives
+`POST /incidents/reconstruct/pull` via its New Reconstruction screen, so it is no longer
+strictly read-only. It calls only the endpoints documented below (no new endpoints,
+fields, or error codes were added for it) via a same-origin `/api` relative path, proxied
+to this base URL in dev and by Caddy in production.
 
 ---
 

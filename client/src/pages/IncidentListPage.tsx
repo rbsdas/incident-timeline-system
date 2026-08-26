@@ -34,7 +34,12 @@ export function IncidentListPage() {
 
   return (
     <main>
-      <h1 style={{ fontSize: "1.6rem" }}>Incidents</h1>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+        <h1 style={{ fontSize: "1.6rem" }}>Incidents</h1>
+        <Link className="btn-primary" to="/incidents/new">
+          New Reconstruction
+        </Link>
+      </div>
 
       {state.status === "loading" && <p className="loading-state">Loading incidents...</p>}
 
