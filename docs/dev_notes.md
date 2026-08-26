@@ -411,6 +411,14 @@
   flag + a `reloadKey`-driven effect), but the fix itself has no regression
   test — nothing simulates two out-of-order responses or an unmount-mid-fetch
   to prove the guard actually works.
+- [x] **AI** — `feature/detail-page-polish`'s second font-size pass scoped the
+  timeline pill-size increase to `.timeline .pill` rather than the shared
+  `.pill` class, deliberately leaving `IncidentListPage`'s table pills at
+  their original bumped size. The two pages now use different pill sizes
+  by design, not oversight — the List page's sizing was already confirmed
+  correct before the Detail page's timeline was flagged as still reading
+  small, and widening the shared `.pill` rule would have silently changed
+  a page nobody asked to revisit.
 
 ### 🟢 Resolve before Scaling Phase 1
 - [ ] **K** — Define empty window response (200 + empty timeline, incident record still created).
@@ -908,6 +916,16 @@ All conditions must be met for confident mode. Any failure → humble mode.
   branch (currently dead code, no v1 caller triggers it), and LoginPage's double-submit
   path (button disables on `submitting`, but no debounce/cancellation on the underlying
   `validateApiKey` call).
+- [ ] `client/`'s `IncidentDetailPage` side-by-side layout
+  (`.detail-layout`, added in `feature/detail-page-polish`) has no test —
+  visual or behavioral — covering the sticky AI panel against content
+  length extremes: a much longer AI summary/reference-incident list than
+  the timeline (panel could grow past the timeline's bottom, defeating the
+  "stays visible while scrolling" intent), or a very narrow real-mobile
+  viewport (<500px, never checked — only 600–700px was). No automated
+  visual-regression coverage exists for this area at all; a future
+  unrelated `index.css` change could regress font sizes or the grid
+  breakpoint silently.
 
 ---
 

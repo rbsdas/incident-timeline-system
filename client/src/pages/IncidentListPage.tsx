@@ -34,7 +34,7 @@ export function IncidentListPage() {
 
   return (
     <main>
-      <h1 style={{ fontSize: "1.4rem" }}>Incidents</h1>
+      <h1 style={{ fontSize: "1.6rem" }}>Incidents</h1>
 
       {state.status === "loading" && <p className="loading-state">Loading incidents...</p>}
 
