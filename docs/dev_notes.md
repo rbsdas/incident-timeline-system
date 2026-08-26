@@ -514,6 +514,42 @@ real HTTPS request — see `docs/mvp-3rdparty-readiness-design.md` §2 for the
 updated CI description. This class of bug now fails CI instead of only
 surfacing at EC2 deploy time.
 
+**Known doc gaps at merge (2026-08-26):** `design_document.md` §3's
+locked-decisions table (`Deployment scope — MVP: Localhost / single-machine
+only, no TLS`) and §8's own separate `### Base URL` (`http://localhost:5000`)
+were not updated when this item shipped — only §2's diagram and
+`api-spec.md`'s Base URL were, per the design doc's explicit "Docs to
+update" list. Both are now stale/contradictory and should be fixed in a
+follow-up, not silently left. Same issue in `README.md`: the Run section and
+all curl examples still assume `:5000` is reachable directly, which is only
+true with `docker-compose.override.yml` in place post this change — the
+quickstart path is broken as written for anyone not using the override file.
+
+**Override-file mechanism (2026-08-26):**
+`docker-compose.override.yml.example` disables `caddy` locally via an unused
+Compose `profiles` entry (`profiles: [disabled]`), not by deleting the
+service — Compose's file-merge model has no supported way to remove a whole
+service key from a base file. Chosen over alternatives (e.g.
+`deploy.replicas: 0`) as the more standard, widely-documented technique. Not
+yet verified end-to-end (copy → `docker compose up` → confirm `caddy`
+skipped and `:5000` restored) — flagged as an open verification item. The
+example also ships a commented-out Mongo port-restoration block (added per
+explicit request, beyond the original design doc's literal scope) — also
+unverified.
+
+**CI blast radius (2026-08-26):** the `caddy-validate` job added by the
+post-merge fix above ran a full live-stack `docker compose up` on every push
+to every branch, with no path filter — heavier and more flake-prone than the
+existing `test` job's explicit avoidance of live MongoDB, and capable of
+failing on unrelated backend/frontend-only pushes. → **resolved
+(2026-08-26):** `docker compose config` (cheap, no containers) stays on
+every push in `ci.yml`; the live-stack smoke test moved to its own
+`.github/workflows/caddy-smoke.yml`, triggered only on `pull_request` into
+`main` and only when Caddy/compose-relevant paths change (`Caddyfile`,
+`client/Dockerfile`, `docker-compose.yml`, `docker-compose.override.yml.example`,
+the smoke-test workflow file itself). Catches the same bug class pre-merge
+without paying full-stack boot time on every commit to every branch.
+
 **EC2 audit and TLS/domain design review (added 2026-08-20, ahead of the 3rd-Party
 Readiness stage's Caddy/TLS item):**
 
