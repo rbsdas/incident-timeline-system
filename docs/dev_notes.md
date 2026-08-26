@@ -445,6 +445,26 @@
 - [ ] **L** — Add `reconstructedAt` + `isStale` flag to incident record.
 - [ ] **M** — Define seed loading mechanism (mongo-init script in docker-compose, not application code).
 - [ ] **N** — Add API note: `anomaly` flag is unreliable until Scaling Phase 1 assigns it via rule-based detection.
+- [ ] **AJ** — `IncidentDetailPage` known UI polish gaps, found via live manual testing
+  (2026-08-26) against a real `docker-compose up` stack with confident-mode AI results.
+  Not fixed now — both held deliberately for a later pass, per explicit direction:
+  - **Real estate:** `.detail-main`/`.detail-layout` were widened (`max-width: 1240px` →
+    `min(94vw, 1600px)`; AI panel column `minmax(300px,360px)` → `minmax(340px,420px)`,
+    `client/src/index.css`), which helped, but on a large screen there's still visibly
+    unused width beyond that. Left as-is rather than chasing further — diminishing
+    returns without a clearer target (e.g. a real max content width vs. true fluid
+    full-width) to design against.
+  - **AI panel scroll:** `.detail-layout .ai-panel` was changed from bare `position:
+    sticky` to sticky + `max-height: calc(100vh - 3rem)` + `overflow-y: auto`, intended
+    to let a long AI analysis (many hypotheses, a long reference-incidents list) scroll
+    within its own bounded box independent of the Timeline column. Manually verified
+    this is still not fully self-contained: the panel does scroll on its own, but
+    reaching its true bottom still requires also scrolling the Timeline/page further —
+    root cause not fully diagnosed (leading theory: before the sticky offset is reached,
+    the panel's box extends below the viewport fold in normal document flow, so part of
+    it is clipped by the viewport rather than reachable via its own `overflow-y`, until
+    page scroll pushes it into its stuck position). Needs a proper look at the sticky +
+    nested-scroll interaction, not another blind CSS tweak.
 
 ---
 

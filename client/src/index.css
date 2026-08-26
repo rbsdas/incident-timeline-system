@@ -78,12 +78,12 @@ main {
 }
 
 .detail-main {
-  max-width: 1240px;
+  max-width: min(94vw, 1600px);
 }
 
 .detail-layout {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(300px, 360px);
+  grid-template-columns: minmax(0, 1fr) minmax(340px, 420px);
   gap: 1.5rem;
   margin-top: 1.5rem;
   align-items: start;
@@ -92,6 +92,14 @@ main {
 .detail-layout .ai-panel {
   position: sticky;
   top: 1.5rem;
+  /* Long AI content (many hypotheses, a long reference-incidents list) was
+     getting silently clipped by the viewport — the only way to reveal the
+     rest was to scroll the Timeline column, which drags the sticky panel
+     up until more of it peeks out. Giving the panel its own bounded,
+     independently-scrollable box means its content scrolls on its own,
+     instead of borrowing a scroll on the other column to look at it. */
+  max-height: calc(100vh - 3rem);
+  overflow-y: auto;
 }
 
 @media (max-width: 860px) {
@@ -100,6 +108,8 @@ main {
   }
   .detail-layout .ai-panel {
     position: static;
+    max-height: none;
+    overflow-y: visible;
   }
 }
 
