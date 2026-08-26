@@ -524,6 +524,10 @@ follow-up, not silently left. Same issue in `README.md`: the Run section and
 all curl examples still assume `:5000` is reachable directly, which is only
 true with `docker-compose.override.yml` in place post this change — the
 quickstart path is broken as written for anyone not using the override file.
+→ **resolved (2026-08-26):** `design_document.md` §3/§8 now match §2 and
+`api-spec.md`; README's Run section documents both paths (Caddy/TLS default,
+override file for direct `:5000`) and its project-structure tree lists the
+new root-level files.
 
 **Override-file mechanism (2026-08-26):**
 `docker-compose.override.yml.example` disables `caddy` locally via an unused
