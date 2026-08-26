@@ -241,12 +241,16 @@ table.incident-list a {
 
 .timeline .ts {
   font-family: var(--font-mono);
-  font-size: 0.85rem;
+  font-size: 0.95rem;
   color: var(--muted);
 }
 
 .timeline .msg {
   margin-top: 0.15rem;
+}
+
+.timeline .pill {
+  font-size: 0.9rem;
 }
 
 .ai-panel {
