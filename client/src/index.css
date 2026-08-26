@@ -21,7 +21,7 @@ body {
   background: var(--surface);
   color: var(--ink);
   font-family: var(--font-sans);
-  font-size: 15px;
+  font-size: 16px;
   line-height: 1.55;
 }
 
@@ -77,6 +77,32 @@ main {
   margin: 0 auto;
 }
 
+.detail-main {
+  max-width: 1240px;
+}
+
+.detail-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(300px, 360px);
+  gap: 1.5rem;
+  margin-top: 1.5rem;
+  align-items: start;
+}
+
+.detail-layout .ai-panel {
+  position: sticky;
+  top: 1.5rem;
+}
+
+@media (max-width: 860px) {
+  .detail-layout {
+    grid-template-columns: 1fr;
+  }
+  .detail-layout .ai-panel {
+    position: static;
+  }
+}
+
 .card {
   background: var(--paper);
   border: 1px solid var(--border);
@@ -92,7 +118,7 @@ main {
 }
 
 .field label {
-  font-size: 0.82rem;
+  font-size: 0.9rem;
   color: var(--muted);
 }
 
@@ -134,7 +160,7 @@ a:focus-visible {
   border: 1px solid var(--danger);
   border-radius: 6px;
   padding: 0.6rem 0.85rem;
-  font-size: 0.88rem;
+  font-size: 0.95rem;
   margin-bottom: 1rem;
 }
 
@@ -148,7 +174,7 @@ a:focus-visible {
 table.incident-list {
   width: 100%;
   border-collapse: collapse;
-  font-size: 0.92rem;
+  font-size: 1rem;
 }
 
 table.incident-list th,
@@ -160,7 +186,7 @@ table.incident-list td {
 
 table.incident-list th {
   font-family: var(--font-mono);
-  font-size: 0.72rem;
+  font-size: 0.78rem;
   letter-spacing: 0.04em;
   text-transform: uppercase;
   color: var(--muted);
@@ -180,7 +206,7 @@ table.incident-list a {
   display: inline-flex;
   align-items: center;
   font-family: var(--font-mono);
-  font-size: 0.72rem;
+  font-size: 0.78rem;
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.03em;
@@ -215,7 +241,7 @@ table.incident-list a {
 
 .timeline .ts {
   font-family: var(--font-mono);
-  font-size: 0.78rem;
+  font-size: 0.85rem;
   color: var(--muted);
 }
 
@@ -232,7 +258,7 @@ table.incident-list a {
 
 .ai-panel .ai-label {
   font-family: var(--font-mono);
-  font-size: 0.72rem;
+  font-size: 0.78rem;
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--accent);
@@ -244,5 +270,5 @@ table.incident-list a {
 .back-link {
   display: inline-block;
   margin-bottom: 1rem;
-  font-size: 0.88rem;
+  font-size: 0.95rem;
 }

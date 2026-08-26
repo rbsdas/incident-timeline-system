@@ -37,7 +37,7 @@ export function LoginPage() {
   return (
     <main>
       <div className="card" style={{ maxWidth: "380px", margin: "3rem auto" }}>
-        <h1 style={{ fontSize: "1.3rem", marginTop: 0 }}>Incident Timeline</h1>
+        <h1 style={{ fontSize: "1.5rem", marginTop: 0 }}>Incident Timeline</h1>
         <form onSubmit={handleSubmit}>
           {error && <div className="error-banner">{error}</div>}
           <div className="field">

@@ -42,7 +42,7 @@ export function IncidentDetailPage() {
   }, [incidentId, reloadKey]);
 
   return (
-    <main>
+    <main className="detail-main">
       <Link className="back-link" to="/incidents">
         ← Back to incidents
       </Link>
@@ -66,16 +66,16 @@ export function IncidentDetailPage() {
 
       {state.status === "ready" && (
         <>
-          <h1 style={{ fontSize: "1.4rem", marginBottom: "0.2rem" }}>{state.incident.incidentId}</h1>
+          <h1 style={{ fontSize: "1.6rem", marginBottom: "0.2rem" }}>{state.incident.incidentId}</h1>
           <p className="empty-state" style={{ textAlign: "left", padding: 0, marginTop: 0 }}>
             {new Date(state.incident.window.start).toISOString()} – {new Date(state.incident.window.end).toISOString()}
             {" · "}
             {state.incident.services.join(", ") || "all services"}
           </p>
 
-          <div style={{ display: "flex", flexDirection: "column", gap: "1.5rem", marginTop: "1.5rem" }}>
+          <div className="detail-layout">
             <section className="card">
-              <h2 style={{ fontSize: "1.05rem", marginTop: 0 }}>Timeline</h2>
+              <h2 style={{ fontSize: "1.15rem", marginTop: 0 }}>Timeline</h2>
               <TimelineView events={state.incident.timeline} />
             </section>
 
