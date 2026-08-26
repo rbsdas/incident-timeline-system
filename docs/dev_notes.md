@@ -465,6 +465,17 @@
     it is clipped by the viewport rather than reachable via its own `overflow-y`, until
     page scroll pushes it into its stuck position). Needs a proper look at the sticky +
     nested-scroll interaction, not another blind CSS tweak.
+- [ ] **AK** — `NewReconstructionPage`'s submit button visibly grows/reflows while
+  submitting: the spinner adds inline width and the label swaps to longer staged text
+  ("Pulling & reconstructing..." → "Still working — contacting AI service..."), both
+  rendered inside the button itself. Found via live manual testing (2026-08-26), same
+  session as item AJ. Not fixed now, per explicit direction — flagged with a concrete
+  fix direction for whoever picks it up: keep the button's label static (e.g. always
+  "Pull & reconstruct", just `disabled` while submitting) and move the spinner + staged
+  status text into a separate status element next to/below the button (`.btn-row` in
+  `client/src/pages/NewReconstructionPage.tsx`/`client/src/index.css`), so the button's
+  own size stays constant across idle/submitting and only the separate status area
+  grows/wraps.
 
 ---
 
