@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { ApiError, apiFetch } from "../api/client";
 import type { PullReconstructRequest, ReconstructResponse } from "../api/types";
@@ -17,6 +17,16 @@ function parseServices(input: string): string[] {
     .filter((s) => s.length > 0);
 }
 
+const SUBMIT_LABEL = "Pull & reconstruct";
+const SUBMIT_LABEL_INITIAL = "Pulling & reconstructing...";
+// This is one blocking call — pull, ingest, sanitize, and (if the dual-mode
+// gate passes) a real Anthropic round-trip — with no server-side staging
+// signal. This is a client-side guess at "probably talking to the AI by
+// now," not a real progress update, purely so a multi-second wait doesn't
+// read as stuck.
+const SUBMIT_LABEL_STAGE_TWO_DELAY_MS = 3000;
+const SUBMIT_LABEL_STAGE_TWO = "Still working — contacting AI service...";
+
 export function NewReconstructionPage() {
   const navigate = useNavigate();
   const [incidentId, setIncidentId] = useState("");
@@ -28,11 +38,15 @@ export function NewReconstructionPage() {
   const [notes, setNotes] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [submitLabel, setSubmitLabel] = useState(SUBMIT_LABEL_INITIAL);
+  const stageTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
     setError(null);
     setSubmitting(true);
+    setSubmitLabel(SUBMIT_LABEL_INITIAL);
+    stageTimer.current = setTimeout(() => setSubmitLabel(SUBMIT_LABEL_STAGE_TWO), SUBMIT_LABEL_STAGE_TWO_DELAY_MS);
 
     const trimmedIncidentId = incidentId.trim();
     const request: PullReconstructRequest = {
@@ -63,6 +77,7 @@ export function NewReconstructionPage() {
         setError(message);
       }
     } finally {
+      if (stageTimer.current !== null) clearTimeout(stageTimer.current);
       setSubmitting(false);
     }
   }
@@ -171,7 +186,8 @@ export function NewReconstructionPage() {
               type="submit"
               disabled={submitting || windowStart.length === 0 || windowEnd.length === 0}
             >
-              {submitting ? "Pulling & reconstructing..." : "Pull & reconstruct"}
+              {submitting && <span className="spinner" aria-hidden="true" />}
+              {submitting ? submitLabel : SUBMIT_LABEL}
             </button>
             <Link className="btn-link" to="/incidents">
               Cancel

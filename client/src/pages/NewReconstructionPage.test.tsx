@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -184,6 +184,59 @@ describe("NewReconstructionPage", () => {
     await user.click(screen.getByRole("button", { name: /pull & reconstruct/i }));
 
     await waitFor(() => expect(screen.getByText(`Server said ${status}.`)).toBeInTheDocument());
+  });
+
+  it("shows a spinner and the initial status label while submitting", async () => {
+    let resolvePending: (value: ReconstructResponse) => void = () => {};
+    vi.mocked(client.apiFetch).mockImplementation(
+      () => new Promise<ReconstructResponse>((resolve) => { resolvePending = resolve; }),
+    );
+    renderPage();
+    fillWindow();
+
+    const user = userEvent.setup();
+    const submitClick = user.click(screen.getByRole("button", { name: /pull & reconstruct/i }));
+
+    await waitFor(() => expect(document.querySelector(".spinner")).toBeInTheDocument());
+    expect(screen.getByRole("button")).toHaveTextContent("Pulling & reconstructing...");
+
+    resolvePending(response);
+    await submitClick;
+    await waitFor(() => expect(screen.getByText("incident detail")).toBeInTheDocument());
+  });
+
+  it("switches to a staged status message after several seconds of still submitting", async () => {
+    // fireEvent, not userEvent, deliberately: userEvent's simulated pointer
+    // press/release relies on its own internal setTimeout waits, which
+    // deadlock against a scoped-fake-timer clock. fireEvent dispatches
+    // synchronously with no timer of its own, so it doesn't have that
+    // problem. Scoped to setTimeout/clearTimeout only — faking
+    // queueMicrotask/rAF too (vi.useFakeTimers()'s default) freezes React
+    // 18's own scheduler and hangs the test.
+    try {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      let resolvePending: (value: ReconstructResponse) => void = () => {};
+      vi.mocked(client.apiFetch).mockImplementation(
+        () => new Promise<ReconstructResponse>((resolve) => { resolvePending = resolve; }),
+      );
+      renderPage();
+      fillWindow();
+
+      fireEvent.click(screen.getByRole("button", { name: /pull & reconstruct/i }));
+      expect(screen.getByRole("button")).toHaveTextContent("Pulling & reconstructing...");
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3000);
+      });
+      expect(screen.getByRole("button")).toHaveTextContent(/still working/i);
+
+      await act(async () => {
+        resolvePending(response);
+        await vi.runOnlyPendingTimersAsync();
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("navigates to /incidents when Cancel is clicked", async () => {
