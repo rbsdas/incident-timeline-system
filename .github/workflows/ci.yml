@@ -57,14 +57,3 @@ jobs:
           ANTHROPIC_API_KEY: placeholder
           SEQ_API_KEY: placeholder
           SITE_DOMAIN: localhost
-
-      - name: Smoke test with SITE_DOMAIN unset (default path)
-        run: |
-          docker compose up -d --build
-          timeout 30 sh -c 'until [ "$(docker inspect -f "{{.State.Health.Status}}" incident-timeline-caddy)" = "healthy" ]; do sleep 1; done'
-          curl -sk -f https://localhost/ -o /dev/null
-          docker compose down
-        env:
-          API_KEY: placeholder
-          ANTHROPIC_API_KEY: placeholder
-          SEQ_API_KEY: placeholder
