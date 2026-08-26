@@ -928,7 +928,7 @@ exists rather than from ICP analysis alone.
 | 15 | Embedding pipeline — generate + store vector embeddings | 2 |
 | 16 | RAG integration — swap `IIncidentContextRetriever`'s implementation to Qdrant-backed vector search (DI registration change only; no call-site changes) | 2 |
 | 17 | Rule-based anomaly detection — statistical flagging, configurable thresholds | 1.5 |
-| 18 | React dashboard — read-only incident viewer, deterministic/AI separation. **Delivered early, 2026-08-25**, via the 3rd-Party Readiness stage's React SPA (`client/`) — see `docs/mvp-3rdparty-readiness-design.md` §3. | 1.5 |
+| 18 | React dashboard — incident viewer, deterministic/AI separation. **Delivered early, 2026-08-25**, via the 3rd-Party Readiness stage's React SPA (`client/`) — see `docs/mvp-3rdparty-readiness-design.md` §3. Shipped read-only; a pull-reconstruct screen (`POST /incidents/reconstruct/pull`) added 2026-08-26 makes it no longer strictly read-only — severity/notes editing and the push-reconstruct form remain deferred. | 1.5 |
 | — | Buffer | 2 |
 | — | **Total** | **8 + 2 = 10 days** |
 

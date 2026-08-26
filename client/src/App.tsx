@@ -4,6 +4,7 @@ import { useApiKey } from "./auth/ApiKeyContext";
 import { LoginPage } from "./pages/LoginPage";
 import { IncidentListPage } from "./pages/IncidentListPage";
 import { IncidentDetailPage } from "./pages/IncidentDetailPage";
+import { NewReconstructionPage } from "./pages/NewReconstructionPage";
 
 function TopBar() {
   const { isAuthenticated, logout } = useApiKey();
@@ -23,6 +24,7 @@ export function App() {
         <Route path="/login" element={<LoginPage />} />
         <Route element={<RequireApiKey />}>
           <Route path="/incidents" element={<IncidentListPage />} />
+          <Route path="/incidents/new" element={<NewReconstructionPage />} />
           <Route path="/incidents/:incidentId" element={<IncidentDetailPage />} />
         </Route>
         <Route path="/" element={<Navigate to="/incidents" replace />} />

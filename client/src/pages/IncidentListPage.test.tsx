@@ -45,6 +45,20 @@ describe("IncidentListPage", () => {
     expect(screen.queryByText(/failed/i)).not.toBeInTheDocument();
   });
 
+  it("renders a New Reconstruction link to /incidents/new", async () => {
+    vi.mocked(client.apiFetch).mockResolvedValue([]);
+
+    render(
+      <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+        <IncidentListPage />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => expect(screen.getByText(/no incidents yet/i)).toBeInTheDocument());
+    const link = screen.getByRole("link", { name: /new reconstruction/i });
+    expect(link).toHaveAttribute("href", "/incidents/new");
+  });
+
   it("renders incident rows from the API", async () => {
     vi.mocked(client.apiFetch).mockResolvedValue([summary({ incidentId: "inc-2024-03-15-001" })]);
 

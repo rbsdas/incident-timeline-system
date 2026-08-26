@@ -27,7 +27,7 @@ why it's questioned rather than just postponed).
 | Item | Depends on | Parallel group | Est. time (v1, trimmed) | Status |
 |---|---|---|---|---|
 | Seq connector | none | 1 | ~0.7–0.8d | Done — implemented, 21 unit tests passing, manual smoke test against a real `datalust/seq` instance passed 2026-08-24 |
-| React SPA | none — builds `client/` from scratch; targets `localhost:5000` in dev via a Vite dev-server proxy (`client/vite.config.ts`), no backend CORS change | 2 | ~2d | Done — implemented, 28 Vitest tests passing, `npm run build` verified. LoginPage, IncidentListPage, IncidentDetailPage only (read-only v1); PATCH/reconstruct UI deferred per "For Later." |
+| React SPA | none — builds `client/` from scratch; targets `localhost:5000` in dev via a Vite dev-server proxy (`client/vite.config.ts`), no backend CORS change | 2 | ~2d | Done — implemented, 28 Vitest tests passing, `npm run build` verified. LoginPage, IncidentListPage, IncidentDetailPage only (read-only v1); PATCH/reconstruct UI deferred per "For Later." **Updated 2026-08-26:** a pull-reconstruct screen (`POST /incidents/reconstruct/pull`) shipped, no longer deferred — PATCH editing and the push-reconstruct form remain deferred. |
 | Caddy / TLS | React SPA (§3) — targets the real `client/` app built there; **decided 2026-08-24 to sequence after the SPA instead of before it**, so no placeholder `client/` scaffold is needed | 3 | ~1–1.5d | Not started |
 | RAG (Qdrant + Voyage AI) | Caddy/TLS (§2) — decided 2026-08-25 to sequence after it rather than run in parallel, specifically to avoid both items editing `docker-compose.yml`/`.env`/README's env-var lists at the same time | 4 | ~3–3.3d | Not started |
 

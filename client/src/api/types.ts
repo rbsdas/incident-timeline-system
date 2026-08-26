@@ -102,3 +102,18 @@ export interface IncidentEventsResult {
   eventCount: number;
   events: EventDetailDto[];
 }
+
+export interface ConnectorRef {
+  type: "mongodb" | "seq";
+  collection?: string;
+}
+
+export interface PullReconstructRequest {
+  incidentId?: string;
+  window: Window;
+  connector: ConnectorRef;
+  services?: string[];
+  discoveredBy?: string;
+  severity?: string;
+  notes?: string;
+}

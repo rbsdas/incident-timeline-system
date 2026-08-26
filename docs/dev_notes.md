@@ -124,6 +124,26 @@
   (e.g. a version/`UpdatedAt` filter on `ReplaceOneAsync`, failing/retrying on mismatch) is
   real scope beyond this item. Revisit if/when multi-user access becomes a real requirement
   (see Parked Item 4's JWT trigger, which is the same "multi-user" inflection point).
+
+  **Widened reachability (2026-08-26):** `NewReconstructionPage` (`client/`, see
+  `docs/mvp-3rdparty-readiness-design.md` §3) puts `POST /incidents/reconstruct/pull`'s
+  update path — the same read→mutate→`ReplaceOneAsync` this item describes — one click
+  away in the SPA, where before it was reachable only by calling the API directly. This
+  doesn't change the underlying race or its likelihood on its own; the deferral decision
+  above still holds and still depends on the third party's real concurrent-user count.
+  Flagging only because "reachable via a UI button" makes an accidental double-submit (a
+  user double-clicking Pull & reconstruct, or two engineers both landing on the same
+  incident's window from the list page) a slightly more ordinary way to trigger this than
+  a hand-rolled API call was.
+
+  **Related, pre-existing, and not something this screen changes:**
+  `PullReconstructionService`'s ingest-then-reconstruct sequence
+  (`ReconstructFromConnectorAsync`) is two non-transactional writes — events are ingested
+  (and deduped) first, then `ReconstructionService.ReconstructAsync` persists the incident
+  record. A failure between the two (process crash, connection drop) leaves events
+  persisted with no incident record yet pointing at them. Not a correctness bug: a retry
+  is safe, since ingestion's dedup index means the re-pull's events collapse cleanly onto
+  what already landed rather than duplicating.
 - [x] **R** — Add explicit PII disclaimer to API docs: sanitization is best-effort, not guaranteed.
   → resolved: added to `api-spec.md`'s "Notes for implementation" alongside the `ISanitizationService`
   implementation itself (item **9** — see Parked Item 10 for the full category scope decision).

@@ -360,12 +360,23 @@ session/cookie model) only if real third-party usage shows the re-entry friction
 matters.
 
 **Scope (out, flagged not silently dropped):** severity/notes editing
-(`PATCH /incidents/{id}`) and the new-reconstruction form
+(`PATCH /incidents/{id}`) and the push-reconstruction form
 (`POST /incidents/reconstruct`) — both deferred to "For Later" below, per the "ship v1,
 iterate" direction; a third party uses the API directly for these in the meantime. Also
-no UI for `POST /events/ingest` or `POST /incidents/reconstruct/pull` — same reasoning.
-Worth a sanity check on the pull-reconstruct form specifically once the Seq connector
-exists.
+no UI for `POST /events/ingest` — same reasoning.
+
+**Shipped 2026-08-26 — pull-reconstruct screen:** `NewReconstructionPage`
+(`client/src/pages/NewReconstructionPage.tsx`), targeting
+`POST /incidents/reconstruct/pull` specifically, not the push endpoint above. This is
+the "sanity check ... once the Seq connector exists" flagged when v1 shipped — the
+product's real deployment model is on-demand pull only (nothing is ingested until
+someone investigates a window), so a push-only form would reconstruct an empty
+timeline in practice. Source is Seq-only in the UI (the backend's `connector.type` enum
+also lists `mongodb`, but that connector is an architecture-proof demo against a
+hand-seeded instance, not a real customer source — see `dev_notes.md`'s Stage Summary).
+The SPA is no longer strictly read-only as of this change — it now issues one write
+call. `POST /incidents/reconstruct` (push) and `POST /events/ingest` remain without a
+screen; a third party still uses the API directly for those.
 
 **`LoginPage` — validate-then-store, not store-then-try:** on submit, `LoginPage` fires a
 real `GET /incidents` with the entered key *before* saving anything to `ApiKeyContext`/
@@ -660,8 +671,9 @@ choice.
 
 **React SPA:**
 - Severity/notes `PATCH` editing form.
-- New-reconstruction form (`POST /incidents/reconstruct` via the UI) — a third party uses
-  the API directly for this in the meantime.
+- Push-reconstruction form (`POST /incidents/reconstruct` via the UI) — a third party
+  uses the API directly for this in the meantime. The pull variant
+  (`POST /incidents/reconstruct/pull`) shipped 2026-08-26 — see §3.
 
 **RAG — considered and probably not needed, not just postponed:**
 - **The bootstrap corpus seed** (migrating `StaticIncidentContextRetriever`'s 6-entry

@@ -36,7 +36,7 @@ it must never be part of the reconstruction itself.
 | AI Provider (MVP+) | Anthropic SDK behind `IIncidentAIService` interface — Claude Sonnet 5 |
 | Deployment | Docker / docker-compose — self-hosted, no vendor lock-in |
 | Auth (MVP) | API key via `X-Api-Key` header — no JWT until multi-user needed |
-| Frontend | React — not Blazor. Read-only v1 (`client/`) shipped 2026-08-25 via the 3rd-Party Readiness stage, pulled forward from its originally-planned Scaling Phase 1 slot; severity/notes editing and the reconstruct form are still deferred there. |
+| Frontend | React — not Blazor. Read-only v1 (`client/`) shipped 2026-08-25 via the 3rd-Party Readiness stage, pulled forward from its originally-planned Scaling Phase 1 slot; a pull-reconstruct screen (`POST /incidents/reconstruct/pull`, Seq-only) shipped 2026-08-26 — only severity/notes editing and the push-reconstruct form (`POST /incidents/reconstruct`) remain deferred there. |
 | LLM call location | Stays in .NET — Python microservice extraction at Scaling Phase 2 only |
 | Timeline storage | Never embedded in incident document — assembled at query time from events collection |
 | Event-to-incident relationship | Re-query by window at read time — events are never tagged with incidentId |
