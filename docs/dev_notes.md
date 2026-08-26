@@ -534,12 +534,17 @@ new root-level files.
 Compose `profiles` entry (`profiles: [disabled]`), not by deleting the
 service — Compose's file-merge model has no supported way to remove a whole
 service key from a base file. Chosen over alternatives (e.g.
-`deploy.replicas: 0`) as the more standard, widely-documented technique. Not
-yet verified end-to-end (copy → `docker compose up` → confirm `caddy`
-skipped and `:5000` restored) — flagged as an open verification item. The
+`deploy.replicas: 0`) as the more standard, widely-documented technique. The
 example also ships a commented-out Mongo port-restoration block (added per
-explicit request, beyond the original design doc's literal scope) — also
-unverified.
+explicit request, beyond the original design doc's literal scope). →
+**verified end-to-end (2026-08-26):** copied to `docker-compose.override.yml`
+and ran `docker compose up` — `caddy` correctly did not start
+(`docker compose config --services` lists only `mongodb`/`seq`/`api`), `api`
+came up with `5000:8080` published and answered a real request
+(`GET /incidents` → `200`), and `mongodb` stayed unpublished by default
+(connection refused on `27017`). Re-tested with the Mongo block uncommented:
+`27017:27017` published and reachable. Both paths confirmed working as
+documented.
 
 **CI blast radius (2026-08-26):** the `caddy-validate` job added by the
 post-merge fix above ran a full live-stack `docker compose up` on every push
