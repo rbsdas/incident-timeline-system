@@ -478,7 +478,86 @@ over a real network, add a TLS-terminating reverse proxy (Caddy is the
 lowest-friction option — one extra docker-compose service, automatic
 cert via Let's Encrypt) in front of the API. This is a deployment/infra
 change, not a code change — no application-layer work needed when the
-trigger hits.
+trigger hits. → **resolved (2026-08-25):** implemented per
+`docs/mvp-3rdparty-readiness-design.md` §2 — `Caddyfile`, `client/Dockerfile`
+(multi-stage build → `caddy:2.11.4-alpine`), and a `caddy` service in
+`docker-compose.yml` fronting the API and SPA, with `api`'s and `mongodb`'s
+direct port mappings removed so TLS is enforced rather than optional.
+HTTP-01 only; DNS-01 and airgapped customers remain deferred, see the EC2
+audit and TLS/domain design review below for the full reasoning trail.
+
+**Post-merge fix (2026-08-25):** independent code review found the
+`SITE_DOMAIN`-unset fallback above was non-functional as shipped — not
+merely untested, actually broken on the documented zero-config default path.
+`docker-compose.yml`'s `environment: SITE_DOMAIN: ${SITE_DOMAIN}` passed an
+*explicit empty string* into the `caddy` container when `.env` omitted the
+variable, but the Caddyfile's `{$SITE_DOMAIN:localhost}` placeholder only
+applies its default when the variable is truly absent from the process
+environment — not when it's present-but-empty. An empty site-address label
+made Caddy misparse the entire Caddyfile as a global-options block (`encode`,
+`handle_path`, etc. aren't valid global options), which failed config
+adaptation and crash-looped the container under `restart: unless-stopped` —
+with no direct-port fallback left, since this same item removed `api`'s
+`5000:8080` mapping. Reproduced live via `docker compose up` with
+`SITE_DOMAIN` unset; confirmed fixed the same way. Fix: moved the default to
+the Compose layer, `SITE_DOMAIN: ${SITE_DOMAIN:-localhost}`, since Compose is
+the layer that actually observes "unset" — the Caddyfile's own placeholder
+default is now unreachable in practice but left in place as harmless
+defense-in-depth. Also added a `healthcheck:` on `caddy` (Caddy's admin API
+at `http://127.0.0.1:2019/config/` — deliberately `127.0.0.1`, not
+`localhost`: Alpine's musl resolver tries `::1` first, and Caddy's admin
+listener is IPv4-only, so `localhost` resolves but connects nowhere and the
+healthcheck fails even when Caddy is fine), and replaced
+`ci.yml`'s `docker build`-only step with a live smoke test that brings the
+full stack up with `SITE_DOMAIN` unset and asserts on the healthcheck plus a
+real HTTPS request — see `docs/mvp-3rdparty-readiness-design.md` §2 for the
+updated CI description. This class of bug now fails CI instead of only
+surfacing at EC2 deploy time.
+
+**Known doc gaps at merge (2026-08-26):** `design_document.md` §3's
+locked-decisions table (`Deployment scope — MVP: Localhost / single-machine
+only, no TLS`) and §8's own separate `### Base URL` (`http://localhost:5000`)
+were not updated when this item shipped — only §2's diagram and
+`api-spec.md`'s Base URL were, per the design doc's explicit "Docs to
+update" list. Both are now stale/contradictory and should be fixed in a
+follow-up, not silently left. Same issue in `README.md`: the Run section and
+all curl examples still assume `:5000` is reachable directly, which is only
+true with `docker-compose.override.yml` in place post this change — the
+quickstart path is broken as written for anyone not using the override file.
+→ **resolved (2026-08-26):** `design_document.md` §3/§8 now match §2 and
+`api-spec.md`; README's Run section documents both paths (Caddy/TLS default,
+override file for direct `:5000`) and its project-structure tree lists the
+new root-level files.
+
+**Override-file mechanism (2026-08-26):**
+`docker-compose.override.yml.example` disables `caddy` locally via an unused
+Compose `profiles` entry (`profiles: [disabled]`), not by deleting the
+service — Compose's file-merge model has no supported way to remove a whole
+service key from a base file. Chosen over alternatives (e.g.
+`deploy.replicas: 0`) as the more standard, widely-documented technique. The
+example also ships a commented-out Mongo port-restoration block (added per
+explicit request, beyond the original design doc's literal scope). →
+**verified end-to-end (2026-08-26):** copied to `docker-compose.override.yml`
+and ran `docker compose up` — `caddy` correctly did not start
+(`docker compose config --services` lists only `mongodb`/`seq`/`api`), `api`
+came up with `5000:8080` published and answered a real request
+(`GET /incidents` → `200`), and `mongodb` stayed unpublished by default
+(connection refused on `27017`). Re-tested with the Mongo block uncommented:
+`27017:27017` published and reachable. Both paths confirmed working as
+documented.
+
+**CI blast radius (2026-08-26):** the `caddy-validate` job added by the
+post-merge fix above ran a full live-stack `docker compose up` on every push
+to every branch, with no path filter — heavier and more flake-prone than the
+existing `test` job's explicit avoidance of live MongoDB, and capable of
+failing on unrelated backend/frontend-only pushes. → **resolved
+(2026-08-26):** `docker compose config` (cheap, no containers) stays on
+every push in `ci.yml`; the live-stack smoke test moved to its own
+`.github/workflows/caddy-smoke.yml`, triggered only on `pull_request` into
+`main` and only when Caddy/compose-relevant paths change (`Caddyfile`,
+`client/Dockerfile`, `docker-compose.yml`, `docker-compose.override.yml.example`,
+the smoke-test workflow file itself). Catches the same bug class pre-merge
+without paying full-stack boot time on every commit to every branch.
 
 **EC2 audit and TLS/domain design review (added 2026-08-20, ahead of the 3rd-Party
 Readiness stage's Caddy/TLS item):**

@@ -6,6 +6,15 @@
 
 ## Base URL
 
+Production (behind Caddy — see `docs/mvp-3rdparty-readiness-design.md` §2):
+
+```
+https://<domain>/api
+```
+
+Local dev without Caddy (`docker-compose.override.yml` in place, or running outside
+Docker):
+
 ```
 http://localhost:5000
 ```
@@ -26,7 +35,7 @@ Every endpoint below requires an `X-Api-Key` header set to the configured shared
 { "error": "Missing or invalid API key." }
 ```
 
-MVP scope is a single shared key, configured via `dotnet user-secrets` (Development) or the `ApiKey__Key` environment variable (other environments) — never in `appsettings.json`, same convention as `Anthropic:ApiKey`. See `dev_notes.md` Parked Item 4 for the localhost-only deployment scope this assumes and the JWT upgrade path for when multi-user access becomes a real requirement.
+MVP scope is a single shared key, configured via `dotnet user-secrets` (Development) or the `ApiKey__Key` environment variable (other environments) — never in `appsettings.json`, same convention as `Anthropic:ApiKey`. As of the Caddy/TLS reverse proxy (`docs/mvp-3rdparty-readiness-design.md` §2), the API is reachable over `https://<domain>/api` in production — Caddy terminates TLS and `api`/`mongodb` no longer publish ports directly, so this key is no longer transmitted over plaintext HTTP when the API is reached cross-machine. See `dev_notes.md` Parked Item 4 for the reasoning trail and the JWT upgrade path for when multi-user access becomes a real requirement.
 
 ---
 

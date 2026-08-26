@@ -1,0 +1,31 @@
+# Copy to docker-compose.override.yml (gitignored) to bypass Caddy for local
+# development: restores direct API access on :5000 and skips starting caddy.
+#
+#   cp docker-compose.override.yml.example docker-compose.override.yml
+#   docker compose up
+#
+# To switch back to the default TLS-via-Caddy setup: delete (or rename)
+# docker-compose.override.yml and re-run docker compose up.
+#
+# caddy is disabled here via a profile that's never activated — this is a
+# local opt-out, not the "not a Compose profile" decision for production
+# (see docs/mvp-3rdparty-readiness-design.md §2): EC2 still starts caddy
+# with a plain `docker compose up`, no profile flag needed, unless this
+# override file is present.
+
+services:
+  api:
+    ports:
+      - "5000:8080"
+
+  caddy:
+    profiles:
+      - disabled
+
+  # Uncomment to also reach MongoDB directly from the host (e.g. Compass,
+  # mongosh) during local iteration. Not needed for the API itself — api
+  # always talks to Mongo over the internal Docker network regardless of
+  # whether this is published to the host.
+  # mongodb:
+  #   ports:
+  #     - "27017:27017"

@@ -3,8 +3,6 @@ services:
     image: mongo:7.0
     container_name: incident-timeline-mongo
     restart: unless-stopped
-    ports:
-      - "27017:27017"
     volumes:
       - mongo_data:/data/db
       - ./seed/seed_events.json:/docker-entrypoint-initdb.d/seed_events.json:ro
@@ -31,8 +29,6 @@ services:
       dockerfile: Dockerfile
     container_name: incident-timeline-api
     restart: unless-stopped
-    ports:
-      - "5000:8080"
     environment:
       ASPNETCORE_ENVIRONMENT: Production
       MongoDb__ConnectionString: mongodb://mongodb:27017
@@ -51,5 +47,29 @@ services:
       - mongodb
       - seq
 
+  caddy:
+    build:
+      context: .
+      dockerfile: client/Dockerfile
+    container_name: incident-timeline-caddy
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      SITE_DOMAIN: ${SITE_DOMAIN:-localhost}
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://127.0.0.1:2019/config/"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - api
+
 volumes:
   mongo_data:
+  caddy_data:
+  caddy_config:

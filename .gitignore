@@ -24,6 +24,9 @@ client/.vite/
 ## Local secrets
 .env
 
+## Local Compose overrides
+docker-compose.override.yml
+
 ## OS
 .DS_Store
 Thumbs.db

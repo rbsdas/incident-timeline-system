@@ -9,7 +9,8 @@ Submit a time window, get back a single ordered timeline. No more switching betw
 ## Requirements
 
 - [Docker Desktop](https://www.docker.com/products/docker-desktop/) (or Docker Engine + docker-compose)
-- [.NET 10 SDK](https://dotnet.microsoft.com/download) — only needed if running outside Docker
+- [.NET 10 SDK](https://dotnet.microsoft.com/download) — only needed if running the backend outside Docker
+- [Node.js 20](https://nodejs.org/) — only needed for frontend development outside Docker (`cd client && npm run dev`)
 
 ---
 
@@ -21,6 +22,7 @@ Create a `.env` file in the repo root first — the API won't start without it:
 API_KEY=<any string you choose — required, the app won't start without it>
 ANTHROPIC_API_KEY=<your Anthropic key — optional, AI analysis returns "unavailable" without it>
 SEQ_API_KEY=<your Seq API key — optional, leave blank for a fresh local `seq` container, which has no auth configured by default>
+SITE_DOMAIN=<your domain, e.g. incidents.example.com — optional, falls back to Caddy's local self-signed cert (serving `https://localhost`) when unset>
 ```
 
 `.env` is gitignored; never commit it. (Same convention documented in `CLAUDE.md`:
@@ -31,14 +33,63 @@ var — here, `API_KEY`/`ANTHROPIC_API_KEY` via `.env` — everywhere else.)
 docker-compose up
 ```
 
-The API will be available at `http://localhost:5000`.  
-MongoDB runs on port `27017` (internal to the compose network).
+By default this puts [Caddy](Caddyfile) in front of everything — the API and SPA are
+served over TLS at `https://localhost` (Caddy's local self-signed cert when
+`SITE_DOMAIN` is unset, a real Let's Encrypt cert when it's set), with the API reachable
+at `https://localhost/api/...`. `api` and `mongodb` no longer publish ports directly, so
+plain `http://localhost:5000` is **not** reachable this way — see
+`docs/mvp-3rdparty-readiness-design.md` §2.
+
+For local iteration without TLS (e.g. to run the curl examples below exactly as
+written), copy the override file first to restore direct `:5000` access and skip
+starting Caddy:
+
+```bash
+cp docker-compose.override.yml.example docker-compose.override.yml
+docker-compose up
+```
+
+The API will then be available at `http://localhost:5000`.  
+MongoDB is not published to the host either way — reachable only inside the compose
+network at `mongodb:27017` (uncomment the Mongo block in the override file to change
+that).
+
+To switch back to the default TLS-via-Caddy setup, delete (or rename) `docker-compose.override.yml`
+and re-run `docker-compose up` — it's gitignored, so there's nothing to revert in git.
 
 To stop:
 
 ```bash
 docker-compose down
 ```
+
+`docker-compose up` also starts [Seq](https://datalust.co/seq) for structured log
+aggregation, browsable at `http://localhost:8081`. It's a pull-connector data source
+(`connector.type: "seq"` on `POST /incidents/reconstruct/pull`, see `docs/api-spec.md`
+§8) — not required for the walkthrough below.
+
+---
+
+## Web UI
+
+A read-only React SPA (`client/`) — login, incident list, incident detail with the AI
+analysis panel — is served alongside the API. Reachable at `https://localhost` (or your
+`SITE_DOMAIN`) by default, or wherever the API itself is reachable if you're running the
+override file. Log in with the same `API_KEY` value used for the header-based endpoints
+above. Editing severity/notes and the reconstruct form aren't in this v1 — see
+`docs/mvp-3rdparty-readiness-design.md` §3.
+
+For frontend-only iteration against a directly-running API (`cd src/IncidentTimeline.Api
+&& dotnet run`, or the override-file Docker path above):
+
+```bash
+cd client
+npm install
+npm run dev
+```
+
+`vite.config.ts` proxies `/api` to `http://localhost:5000` in dev. Tests:
+`npm test` (Vitest + React Testing Library, colocated `*.test.tsx` files).
 
 ---
 
@@ -140,6 +191,15 @@ curl -X POST http://localhost:5000/incidents/reconstruct \
 │   ├── IncidentTimeline.Normalization.Tests/
 │   ├── IncidentTimeline.Reconstruction.Tests/
 │   └── IncidentTimeline.Sanitization.Tests/
+├── client/                              # React SPA — read-only v1 (login, incident list/detail)
+│   ├── src/
+│   │   ├── api/                         # Typed fetch client for the backend REST API
+│   │   ├── auth/                        # API-key context/guard (no JWT — same key as the header)
+│   │   ├── components/                  # TimelineView, AIResultPanel
+│   │   ├── pages/                       # LoginPage, IncidentListPage, IncidentDetailPage
+│   │   └── *.test.tsx / *.test.ts       # Colocated Vitest + React Testing Library tests
+│   ├── Dockerfile                       # Multi-stage: node:20-alpine build -> caddy:2.11.4-alpine runtime
+│   └── vite.config.ts                   # Dev-server /api proxy, Vitest config
 ├── seed/
 │   └── seed_events.json                # 32-event POC incident scenario
 ├── scripts/
@@ -147,11 +207,18 @@ curl -X POST http://localhost:5000/incidents/reconstruct \
 ├── docs/
 │   ├── design_document.md              # Architecture, schemas, API contract, build stages
 │   ├── api-spec.md                     # Full REST API specification
-│   └── dev_notes.md                    # Locked decisions and parked items
+│   ├── dev_notes.md                    # Locked decisions and parked items
+│   ├── mvp-3rdparty-readiness-design.md      # Technical design for the current stage (Seq, Caddy/TLS, SPA, RAG)
+│   └── mvp-3rdparty-readiness-sequencing.md  # Coordination/status tracking for the same stage
 ├── .github/
 │   └── workflows/
-│       ├── ci.yml                      # dotnet build + test on every push
+│       ├── ci.yml                      # dotnet build + test, client build + test, compose config validation
+│       ├── caddy-smoke.yml             # Live Caddy/compose smoke test — PRs into main only, path-filtered
 │       └── deploy.yml                  # Deploy to the demo EC2 instance on merge to main
+├── Caddyfile                           # TLS reverse proxy config — /api/* to the backend, SPA fallback otherwise
+├── docker-compose.override.yml.example # Copy to bypass Caddy for local dev (restores direct :5000 access)
+├── Dockerfile                          # Backend API image (distinct from client/Dockerfile)
+├── IncidentTimeline.slnx               # Solution file — all src/ and tests/ projects
 ├── CLAUDE.md                           # Claude Code context
 ├── docker-compose.yml
 └── README.md
@@ -162,7 +229,7 @@ curl -X POST http://localhost:5000/incidents/reconstruct \
 ## Current stage
 
 The **POC** pipeline — ingestion → normalization → reconstruction → REST API — is
-complete. **MVP work is landing incrementally on top of it**:
+complete, and the **MVP** additions on top of it have landed:
 
 - API key authentication (`X-Api-Key` header, required on every endpoint)
 - Incident list/patch/delete endpoints, alongside reconstruct
@@ -173,19 +240,37 @@ complete. **MVP work is landing incrementally on top of it**:
 - `IIncidentContextRetriever` — a curated corpus of similar past incidents, injected
   into the AI prompt
 
-Still no frontend. See `docs/design_document.md` for the full roadmap.
+The **3rd-Party Readiness** stage is in progress on top of the MVP
+(`docs/mvp-3rdparty-readiness-design.md`):
+
+- ✅ **Seq connector** — a second `IEventSourceConnector` implementation (`connector.type:
+  "seq"`), pulling events from Seq's Events API alongside the existing MongoDB connector
+- ✅ **React SPA** (`client/`) — read-only v1: login, incident list, incident detail with
+  the AI analysis panel. Severity/notes editing and the reconstruct form are deferred
+- ✅ **Caddy / TLS reverse proxy** — `https://localhost` (or a real domain via
+  `SITE_DOMAIN`) by default; `api`/`mongodb` no longer publish ports directly
+- ⬜ **RAG pipeline** (Qdrant + Voyage AI) — not started
+
+See `docs/design_document.md` for the full roadmap.
 
 ---
 
 ## Deployment & CI/CD
 
-Two GitHub Actions workflows automate testing and deployment:
+Three GitHub Actions workflows automate testing and deployment:
 
-- **`.github/workflows/ci.yml`** — runs `dotnet build` + `dotnet test` on every push to
-  every branch. Excludes tests tagged `[Trait("Category", "Integration")]` (e.g. the
-  MongoDB connector's integration tests), since those need a live MongoDB instance this
-  workflow doesn't provision — matches the testing rule that unit tests must not depend
-  on a running database.
+- **`.github/workflows/ci.yml`** — on every push to every branch:
+  - `test` — `dotnet build` + `dotnet test`. Excludes tests tagged
+    `[Trait("Category", "Integration")]` (e.g. the MongoDB connector's integration
+    tests), since those need a live MongoDB instance this job doesn't provision —
+    matches the testing rule that unit tests must not depend on a running database.
+  - `client-test` — `npm test` (Vitest) + `npm run build` for `client/`.
+  - `caddy-validate` — `docker compose config`, cheap and container-free, catching
+    Compose/YAML errors in the Caddy setup.
+- **`.github/workflows/caddy-smoke.yml`** — on pull requests into `main`, only when
+  Caddy/compose-relevant files change: brings the full stack up with `SITE_DOMAIN`
+  unset and asserts on Caddy's healthcheck plus a real HTTPS request. Heavier and
+  slower than `caddy-validate`, so scoped to PRs rather than every push.
 - **`.github/workflows/deploy.yml`** — on merge to `main` (or manually via
   `workflow_dispatch`), SSHes into a running instance and redeploys with
   `git pull && docker compose up -d --build`. Skips doc-only changes (`**.md`,
@@ -210,6 +295,8 @@ entirely inside the customer's own network via `docker-compose`, same as local d
 | [`docs/design_document.md`](docs/design_document.md) | Consolidated design reference — all decisions, schemas, and build stages |
 | [`docs/product_brief.md`](docs/product_brief.md) | Problem, audience, and differentiators |
 | [`docs/dev_notes.md`](docs/dev_notes.md) | Locked decisions, parked items, pre-implementation review checklist |
+| [`docs/mvp-3rdparty-readiness-design.md`](docs/mvp-3rdparty-readiness-design.md) | Technical design for the current stage — Seq connector, Caddy/TLS, React SPA, RAG |
+| [`docs/mvp-3rdparty-readiness-sequencing.md`](docs/mvp-3rdparty-readiness-sequencing.md) | Coordination/status tracking for the same stage |
 | [`CLAUDE.md`](CLAUDE.md) | Claude Code context — locked decisions, schema rules, testing rules |
 
 ---
