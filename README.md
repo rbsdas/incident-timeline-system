@@ -72,11 +72,12 @@ aggregation, browsable at `http://localhost:8081`. It's a pull-connector data so
 
 ## Web UI
 
-A read-only React SPA (`client/`) — login, incident list, incident detail with the AI
-analysis panel — is served alongside the API. Reachable at `https://localhost` (or your
+A React SPA (`client/`) — login, incident list, incident detail with the AI analysis
+panel, and a "New Reconstruction" pull screen (`POST /incidents/reconstruct/pull`,
+Seq-only) — is served alongside the API. Reachable at `https://localhost` (or your
 `SITE_DOMAIN`) by default, or wherever the API itself is reachable if you're running the
 override file. Log in with the same `API_KEY` value used for the header-based endpoints
-above. Editing severity/notes and the reconstruct form aren't in this v1 — see
+above. Editing severity/notes and the push-reconstruct form aren't in this v1 — see
 `docs/mvp-3rdparty-readiness-design.md` §3.
 
 For frontend-only iteration against a directly-running API (`cd src/IncidentTimeline.Api
@@ -191,12 +192,12 @@ curl -X POST http://localhost:5000/incidents/reconstruct \
 │   ├── IncidentTimeline.Normalization.Tests/
 │   ├── IncidentTimeline.Reconstruction.Tests/
 │   └── IncidentTimeline.Sanitization.Tests/
-├── client/                              # React SPA — read-only v1 (login, incident list/detail)
+├── client/                              # React SPA — login, incident list/detail, pull-reconstruct
 │   ├── src/
 │   │   ├── api/                         # Typed fetch client for the backend REST API
 │   │   ├── auth/                        # API-key context/guard (no JWT — same key as the header)
 │   │   ├── components/                  # TimelineView, AIResultPanel
-│   │   ├── pages/                       # LoginPage, IncidentListPage, IncidentDetailPage
+│   │   ├── pages/                       # LoginPage, IncidentListPage, IncidentDetailPage, NewReconstructionPage
 │   │   └── *.test.tsx / *.test.ts       # Colocated Vitest + React Testing Library tests
 │   ├── Dockerfile                       # Multi-stage: node:20-alpine build -> caddy:2.11.4-alpine runtime
 │   └── vite.config.ts                   # Dev-server /api proxy, Vitest config
@@ -245,8 +246,9 @@ The **3rd-Party Readiness** stage is in progress on top of the MVP
 
 - ✅ **Seq connector** — a second `IEventSourceConnector` implementation (`connector.type:
   "seq"`), pulling events from Seq's Events API alongside the existing MongoDB connector
-- ✅ **React SPA** (`client/`) — read-only v1: login, incident list, incident detail with
-  the AI analysis panel. Severity/notes editing and the reconstruct form are deferred
+- ✅ **React SPA** (`client/`) — login, incident list, incident detail with the AI
+  analysis panel, and a pull-reconstruct screen (`POST /incidents/reconstruct/pull`,
+  Seq-only). Severity/notes editing and the push-reconstruct form are deferred
 - ✅ **Caddy / TLS reverse proxy** — `https://localhost` (or a real domain via
   `SITE_DOMAIN`) by default; `api`/`mongodb` no longer publish ports directly
 - ⬜ **RAG pipeline** (Qdrant + Voyage AI) — not started
