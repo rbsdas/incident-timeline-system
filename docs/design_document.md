@@ -88,7 +88,7 @@ in the API response and can be ignored entirely.
 | AI provider | Anthropic SDK behind `IIncidentAIService` | Dev velocity, large context window, swappable |
 | Deployment | Docker / docker-compose | Self-hosted, no vendor lock-in |
 | Auth | API key (`X-Api-Key`) at MVP | YAGNI on JWT until multi-user needed. Implemented as a custom ASP.NET Core `AuthenticationHandler` scheme behind `AddAuthentication`/`AddAuthorization`'s `FallbackPolicy` (not a hand-rolled middleware or per-controller `[Authorize]`), so JWT support is additive — a second scheme — rather than a rewrite. |
-| Deployment scope — MVP | Localhost / single-machine only, no TLS | API key over plaintext HTTP is only safe with zero network transmission; see `dev_notes.md` §4 for the TLS upgrade trigger |
+| Deployment scope — MVP | TLS via Caddy reverse proxy, `api`/`mongodb` ports closed | Superseded 2026-08-25 by the 3rd-Party Readiness stage's Caddy/TLS item — see `dev_notes.md` Parked Item 4 (resolved) and `docs/mvp-3rdparty-readiness-design.md` §2. API key is no longer transmitted over plaintext HTTP by default; local dev can still opt out via `docker-compose.override.yml`. |
 | Frontend | React — not Blazor | More marketable than Blazor. Read-only v1 (`client/`) shipped 2026-08-25 via the 3rd-Party Readiness stage, pulled forward from its originally-planned Scaling Phase 1 slot (Feature 18) — see §11 and `docs/mvp-3rdparty-readiness-design.md` §3. |
 | LLM call location | .NET at POC/MVP | Extract to Python microservice at Scaling Phase 2 |
 | Ingestion — POC | Push only (HTTP batch POST) | Keeps POC scope contained |
@@ -370,6 +370,14 @@ pass the ingestion dedup check, both are valid records.
 ## 8. API contract
 
 ### Base URL
+
+Production (behind Caddy — see §2 and `docs/mvp-3rdparty-readiness-design.md` §2):
+```
+https://<domain>/api
+```
+
+Local dev without Caddy (`docker-compose.override.yml` in place, or running outside
+Docker):
 ```
 http://localhost:5000
 ```

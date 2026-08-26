@@ -32,8 +32,26 @@ var — here, `API_KEY`/`ANTHROPIC_API_KEY` via `.env` — everywhere else.)
 docker-compose up
 ```
 
-The API will be available at `http://localhost:5000`.  
-MongoDB runs on port `27017` (internal to the compose network).
+By default this puts [Caddy](Caddyfile) in front of everything — the API and SPA are
+served over TLS at `https://localhost` (Caddy's local self-signed cert when
+`SITE_DOMAIN` is unset, a real Let's Encrypt cert when it's set), with the API reachable
+at `https://localhost/api/...`. `api` and `mongodb` no longer publish ports directly, so
+plain `http://localhost:5000` is **not** reachable this way — see
+`docs/mvp-3rdparty-readiness-design.md` §2.
+
+For local iteration without TLS (e.g. to run the curl examples below exactly as
+written), copy the override file first to restore direct `:5000` access and skip
+starting Caddy:
+
+```bash
+cp docker-compose.override.yml.example docker-compose.override.yml
+docker-compose up
+```
+
+The API will then be available at `http://localhost:5000`.  
+MongoDB is not published to the host either way — reachable only inside the compose
+network at `mongodb:27017` (uncomment the Mongo block in the override file to change
+that).
 
 To stop:
 
@@ -151,8 +169,11 @@ curl -X POST http://localhost:5000/incidents/reconstruct \
 │   └── dev_notes.md                    # Locked decisions and parked items
 ├── .github/
 │   └── workflows/
-│       ├── ci.yml                      # dotnet build + test on every push
+│       ├── ci.yml                      # dotnet build + test + compose config validation on every push
+│       ├── caddy-smoke.yml             # Live Caddy/compose smoke test — PRs into main only, path-filtered
 │       └── deploy.yml                  # Deploy to the demo EC2 instance on merge to main
+├── Caddyfile                           # TLS reverse proxy config — /api/* to the backend, SPA fallback otherwise
+├── docker-compose.override.yml.example # Copy to bypass Caddy for local dev (restores direct :5000 access)
 ├── CLAUDE.md                           # Claude Code context
 ├── docker-compose.yml
 └── README.md
