@@ -4,6 +4,9 @@
 #   cp docker-compose.override.yml.example docker-compose.override.yml
 #   docker compose up
 #
+# To switch back to the default TLS-via-Caddy setup: delete (or rename)
+# docker-compose.override.yml and re-run docker compose up.
+#
 # caddy is disabled here via a profile that's never activated — this is a
 # local opt-out, not the "not a Compose profile" decision for production
 # (see docs/mvp-3rdparty-readiness-design.md §2): EC2 still starts caddy

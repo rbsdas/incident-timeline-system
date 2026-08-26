@@ -53,6 +53,9 @@ MongoDB is not published to the host either way — reachable only inside the co
 network at `mongodb:27017` (uncomment the Mongo block in the override file to change
 that).
 
+To switch back to the default TLS-via-Caddy setup, delete (or rename) `docker-compose.override.yml`
+and re-run `docker-compose up` — it's gitignored, so there's nothing to revert in git.
+
 To stop:
 
 ```bash
