@@ -4,6 +4,61 @@ A .NET backend service that reconstructs a clear, chronological incident story f
 
 Submit a time window, get back a single ordered timeline. No more switching between tools mid-incident.
 
+For a shorter write-up of the design decisions and test coverage, see the [case study](docs/ITS-Case-Study.md).
+
+---
+
+## Why self-hosted
+
+ITS is meant to run inside the customer's own network, not as a hosted SaaS:
+
+- **Logs contain PII.** Production logs routinely include emails, IPs, tokens and customer identifiers. Organizations are generally unwilling to ship that data to a third-party host just to investigate an incident.
+- **The whole stack is one `docker-compose up`.** MongoDB, the API, the React UI, Seq and the Caddy TLS proxy all run as containers you own. There is no cloud-specific dependency and no vendor lock-in.
+- **The only outbound call is optional.** AI root-cause analysis calls the Anthropic API, but only when `ANTHROPIC_API_KEY` is set. Even then, the timeline first passes through `ISanitizationService`, which redacts emails, phone numbers, IP addresses and credentials. Without a key, everything else works and the AI panel reports `unavailable`.
+
+The author's AWS EC2 instance (see [Deployment & CI/CD](#deployment--cicd)) is a personal dev/demo box, not the product's deployment model.
+
+---
+
+## Architecture
+
+```mermaid
+flowchart LR
+    PUSH[Push clients] -->|POST /events/ingest| ING
+    SEQ[(Seq, HTTP API)] -->|Seq connector| PULL
+    SRC[(MongoDB source collection, proof of abstraction)] -->|MongoDB connector| PULL
+    PULL[Pull reconstruct] --> ING
+    ING[Ingestion + Normalization] --> EV[(MongoDB: events)]
+    EV --> REC[Reconstruction]
+    REC --> SAN[Sanitization] --> GATE{Signal-quality gate}
+    GATE -->|pass| AI[Anthropic Claude] --> GROUND{Grounding check}
+    GATE -->|fail| HUMBLE[Humble result, no LLM call]
+    REC --> INC[(MongoDB: incidents)]
+    UI[React SPA] -->|X-Api-Key| CADDY[Caddy, TLS] --> API[ASP.NET Core API]
+```
+
+- **Ingestion** validates events, normalizes timestamps to UTC and removes duplicates through a unique MongoDB index. Events are immutable once stored.
+- **Reconstruction** is rule-based and deterministic. An incident stores only its time window and service filter, and the timeline is re-queried from the events collection on every read.
+- **AI is a presentation layer on top, never part of the reconstruction.** A pre-call gate skips the LLM when the signal is too thin, and a post-call check rejects any answer that cites an event not in the timeline.
+
+---
+
+## Quick start
+
+```bash
+echo "API_KEY=choose-any-string" > .env
+docker-compose up
+```
+
+On Windows PowerShell, create the file with `Set-Content` instead, because `>` there writes UTF-16:
+
+```powershell
+Set-Content -Path .env -Value "API_KEY=choose-any-string" -Encoding ascii
+docker-compose up
+```
+
+Open `https://localhost` (accept the local self-signed certificate) and log in with the `API_KEY` value. Full options are under [Run](#run) below.
+
 ---
 
 ## Requirements
@@ -206,6 +261,7 @@ curl -X POST http://localhost:5000/incidents/reconstruct \
 ├── scripts/
 │   └── mongo-init.js                   # Loads the seed dataset into MongoDB on container start
 ├── docs/
+│   ├── ITS-Case-Study.md               # Short case study — design decisions, testing, next steps
 │   ├── design_document.md              # Architecture, schemas, API contract, build stages
 │   ├── api-spec.md                     # Full REST API specification
 │   ├── dev_notes.md                    # Locked decisions and parked items
@@ -280,10 +336,8 @@ Three GitHub Actions workflows automate testing and deployment:
 
 The instance this currently deploys to is the author's own personal AWS EC2 dev/demo
 instance — used for interview/portfolio purposes, not the product's actual deployment
-model. The real target for this product is **self-hosted at the customer's own site**
-(see `docs/product_brief.md`): organizations are generally reluctant to send log data
-containing PII to a third-party host, so production deployments are expected to run
-entirely inside the customer's own network via `docker-compose`, same as local dev.
+model, which is self-hosted at the customer's own site (see
+[Why self-hosted](#why-self-hosted)).
 
 ---
 
@@ -291,6 +345,7 @@ entirely inside the customer's own network via `docker-compose`, same as local d
 
 | Document | Purpose |
 |----------|---------|
+| [`docs/ITS-Case-Study.md`](docs/ITS-Case-Study.md) | Short case study — architecture, key design decisions, testing, next improvements |
 | [`docs/architecture.md`](docs/architecture.md) | Architecture reference — pipeline, storage model, AI layer design, scaling path |
 | [`docs/architecture.html`](docs/architecture.html) | Interactive architecture diagram |
 | [`docs/api-spec.md`](docs/api-spec.md) | Full REST API specification with request/response schemas |
