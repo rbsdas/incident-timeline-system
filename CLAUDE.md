@@ -11,8 +11,9 @@ POC pipeline (ingestion → normalization → reconstruction → REST API) is
 complete; MVP work has started landing incrementally on top of it —
 `ISanitizationService` has full PII scrubbing, `IIncidentAIService` has a
 real Anthropic-backed implementation, `IIncidentContextRetriever` has a
-static curated-corpus implementation (see Key Interfaces below), and API key
-authentication is live. 3rd-Party Readiness stage (2026-08-25): a read-only
+static curated-corpus implementation (see Key Interfaces below), the
+dual-mode AI gate (Feature 11) is live, and API key authentication is live.
+3rd-Party Readiness stage (2026-08-25): a read-only
 React SPA (`client/`) — LoginPage, IncidentListPage, IncidentDetailPage —
 was pulled forward from its originally-planned Scaling Phase 1 slot; see the
 Frontend row below and `docs/mvp-3rdparty-readiness-design.md` §3.
@@ -147,9 +148,17 @@ current window, even after a window update.
   dependency-free, so `Sanitization` has a `ProjectReference` to `Core`,
   never the reverse). `AIResult` is a three-mode type (`confident` /
   `humble` / `unavailable`) — the implementation only ever produces
-  `confident` or `unavailable`; `humble` mode requires the dual-mode gate
-  (a separate, not-yet-built feature) that decides whether to call
-  `AnalyzeAsync` at all. Unlike other domain fields in this codebase
+  `confident` or `unavailable`; `humble` mode is produced by the dual-mode
+  gate (Feature 11, live — `ReconstructionService.EvaluateConfidentModeGate`,
+  config section `ConfidentModeGate` / `ConfidentModeGateSettings`), which
+  decides whether to call `AnalyzeAsync` at all: a gate-passing timeline goes
+  to `AttemptConfidentAnalysisAsync` (context retrieval + the real Anthropic
+  call), a thin-signal timeline gets a humble-mode `AIResult` built directly
+  without ever calling the LLM. Default thresholds (all `IOptions`-configurable):
+  1+ deployment event, 15+ total events, 2+ sources, within a 30-minute
+  correlation window — all must pass for confident mode; any single failure
+  routes to humble. See `docs/dev_notes.md`'s "Confident Mode Rules" table.
+  Unlike other domain fields in this codebase
   (`source`, `type` are plain validated strings, not enums), `AIMode` **is**
   a real C# enum — deliberate exception, since code (the dual-mode gate)
   constructs it directly. This requires **both**
@@ -199,8 +208,8 @@ current window, even after a window update.
   is a real network call and this one isn't. Only invoked from
   `ReconstructionService.AttemptConfidentAnalysisAsync`, which bundles
   retrieval with `AnalyzeAsync` into a single unit specifically so Feature
-  11's dual-mode gate (not yet built) can wrap both together — see
-  `dev_notes.md` item **X**.
+  11's dual-mode gate (live — see the `IIncidentAIService` entry above) can
+  wrap both together — see `dev_notes.md` item **X**.
 - `IEventSourceConnector` — abstraction over event pull sources (MVP+).
   First implementation: MongoDB connector. Each connector knows how to
   reach a specific source type and pull events for a given window.
