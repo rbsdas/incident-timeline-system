@@ -4,7 +4,7 @@
 
 When something breaks in production, the evidence is spread across log stores and deployment tooling, each with its own format and clock. ITS ingests those signals, normalizes them to one schema in UTC, removes duplicates, and rebuilds a chronological timeline for any time window and set of services. The reconstruction is rule-based and deterministic. An optional AI layer can suggest root causes on top of it, but it never changes the timeline itself.
 
-The repository is private. Everything below is taken from the code, tests and config in it.
+Everything below is taken from the code, tests and config in this repository.
 
 ## Architecture
 
