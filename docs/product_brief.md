@@ -54,10 +54,10 @@ This is an intentionally narrow target. The system does not try to replace full 
 |-------|------------|
 | Backend API | ASP.NET Core (C# / .NET) |
 | Operational storage | MongoDB Community (Docker) |
-| Vector storage | Qdrant (Docker) — added at Scaling Phase 1 |
+| Vector storage | Qdrant (Docker) + Voyage AI embeddings — planned, not yet built |
 | AI provider | Anthropic SDK, behind `IIncidentAIService` interface |
-| Frontend | React dashboard — added at Scaling Phase 1 |
-| Deployment | Docker / docker-compose, self-hosted first |
+| Frontend | React SPA — read-only v1 shipped (incident list/detail, Seq pull-reconstruct screen) |
+| Deployment | Docker / docker-compose, self-hosted first, Caddy reverse proxy with TLS |
 | Auth | API key at MVP, JWT upgrade path when multi-user needed |
 
 The AI provider is hidden behind a single interface — swapping Anthropic for OpenAI or Azure OpenAI is a one-class change with no architectural impact.
@@ -70,7 +70,9 @@ The AI provider is hidden behind a single interface — swapping Anthropic for O
 
 **MVP (2 weeks)** — adds queue depth as a third source, the full AI summarization layer with dual-mode behaviour, PII sanitization (`ISanitizationService`), and API key authentication. Success criterion: a DevOps engineer gets a single API call that returns a structured incident story with an AI narrative and clear deterministic/AI field separation.
 
-**Scaling Phase 1 (2 weeks)** — adds Qdrant vector store, embedding pipeline, RAG over historical incidents, rule-based anomaly detection, and a React dashboard. The system now improves with every incident stored.
+**3rd-Party Readiness** — makes the MVP usable by a real third party: a Seq pull connector, a read-only React SPA (pulled forward from Scaling Phase 1), and a Caddy reverse proxy terminating TLS in front of the API and SPA. RAG over historical incidents (Qdrant + Voyage AI) is sequenced last in this stage and has not started.
+
+**Scaling Phase 1 (2 weeks)** — adds rule-based anomaly detection and extends the React SPA beyond its read-only v1 (severity/notes editing, push-reconstruct form). If RAG has not shipped by then, the Qdrant vector store and embedding pipeline land here. Once RAG is in, the system improves with every incident stored.
 
 **Scaling Phase 2+** — Python microservice extraction for RAG and embedding logic, fine-tuned model option, Azure deployment support.
 
@@ -78,7 +80,7 @@ The AI provider is hidden behind a single interface — swapping Anthropic for O
 
 ## Current status
 
-POC in development.
+POC and MVP are complete. The 3rd-Party Readiness stage has shipped the Seq connector, the read-only React SPA and Caddy/TLS. RAG (Qdrant + Voyage AI) has not started.
 
 Design partners sought — if your team manages .NET production environments and investigates incidents manually today, contact details below.
 

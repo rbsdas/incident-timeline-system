@@ -28,7 +28,7 @@ why it's questioned rather than just postponed).
 |---|---|---|---|---|
 | Seq connector | none | 1 | ~0.7–0.8d | Done — implemented, 21 unit tests passing, manual smoke test against a real `datalust/seq` instance passed 2026-08-24 |
 | React SPA | none — builds `client/` from scratch; targets `localhost:5000` in dev via a Vite dev-server proxy (`client/vite.config.ts`), no backend CORS change | 2 | ~2d | Done — implemented, 28 Vitest tests passing, `npm run build` verified. LoginPage, IncidentListPage, IncidentDetailPage only (read-only v1); PATCH/reconstruct UI deferred per "For Later." **Updated 2026-08-26:** a pull-reconstruct screen (`POST /incidents/reconstruct/pull`) shipped, no longer deferred — PATCH editing and the push-reconstruct form remain deferred. |
-| Caddy / TLS | React SPA (§3) — targets the real `client/` app built there; **decided 2026-08-24 to sequence after the SPA instead of before it**, so no placeholder `client/` scaffold is needed | 3 | ~1–1.5d | Not started |
+| Caddy / TLS | React SPA (§3) — targets the real `client/` app built there; **decided 2026-08-24 to sequence after the SPA instead of before it**, so no placeholder `client/` scaffold is needed | 3 | ~1–1.5d | Done — merged via PR #33: Caddy reverse proxy (`Caddyfile`, `caddy` service in `docker-compose.yml`), `SITE_DOMAIN`-unset fallback fix with healthcheck + CI smoke test, `docker-compose.override.yml.example` for direct `:5000` access during dev |
 | RAG (Qdrant + Voyage AI) | Caddy/TLS (§2) — decided 2026-08-25 to sequence after it rather than run in parallel, specifically to avoid both items editing `docker-compose.yml`/`.env`/README's env-var lists at the same time | 4 | ~3–3.3d | Not started |
 
 Estimates anchored against this project's own historical day-estimates
@@ -45,6 +45,10 @@ Group 2 (no placeholder scaffold needed, per the 2026-08-24 reordering decision)
 (RAG) last, after Caddy/TLS lands — **decided 2026-08-25: no longer parallel with Caddy/TLS**,
 specifically so RAG's own `docker-compose.yml`/env-var/README changes never race Caddy/TLS's.
 RAG has no other dependency — disjoint files from everything else.
+
+**Superseded once Caddy/TLS merged (PR #33):** the paragraph below describes the state
+before that merge. `docker-compose.yml` now has a `caddy` service that serves the built
+`client/`, so the SPA is part of the default deployment.
 
 **Confirmed 2026-08-24: merging React SPA to `main` does not put it live on the EC2 demo.**
 `docker-compose.yml` has no service that builds or serves `client/` until Caddy/TLS adds one

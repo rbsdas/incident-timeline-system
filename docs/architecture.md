@@ -88,7 +88,7 @@ Stores incident metadata and cached counts, keyed on `incidentId`. **Does not st
 
 **Key design decision — event-to-incident relationship:** `GET /incidents/{id}/events` works by loading the incident document, reading its current `window` and `services`, and querying the events collection with those parameters. It always reflects the current window, even after a window update.
 
-**Key design decision — incident identity:** the time window is not a stable identity for an incident. A DevOps engineer investigating a live incident will often widen or shift the window as they learn more — that is the same incident, not a new one. The reconstruct endpoint accepts an optional `incidentId`; if provided it updates the existing record rather than creating a new one. Reconstruction and persistence are one atomic operation.
+**Key design decision — incident identity:** the time window is not a stable identity for an incident. A DevOps engineer investigating a live incident will often widen or shift the window as they learn more — that is the same incident, not a new one. The reconstruct endpoint accepts an optional `incidentId`; if provided it updates the existing record rather than creating a new one. Known gap: reconstruction and persistence are not atomic. The incident is read, the AI call runs (up to 30s), and then the full document is upserted with no concurrency check. Concurrent writers to the same incident are therefore last-write-wins, and a `DELETE` during the AI call is undone by the upsert. See `dev_notes.md` item **AE**.
 
 Metadata fields (`discoveredBy`, `severity`, `notes`, etc.) live on the incident record, not on individual events.
 

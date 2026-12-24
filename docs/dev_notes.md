@@ -125,6 +125,15 @@
   real scope beyond this item. Revisit if/when multi-user access becomes a real requirement
   (see Parked Item 4's JWT trigger, which is the same "multi-user" inflection point).
 
+  **Also affects `DELETE` (recorded 2026-12-24):** item Q's `DELETE /incidents/{id}` is
+  a third concurrent operation exposed to the same gap. `ReconstructAsync` writes via
+  `IIncidentRepository.UpsertAsync`, which is `ReplaceOneAsync(..., IsUpsert = true)`. If a
+  `DELETE` lands after the reconstruct call has read `existing` but before its write, for
+  example during the up-to-30s Anthropic call, the upsert re-creates the deleted
+  document under the same `_id`/`incidentId`. The `DELETE` returned `204`, but the
+  incident is back. Fixed by the same remedy as above: a version/`UpdatedAt` filter
+  with `IsUpsert = false` on the update path.
+
   **Widened reachability (2026-08-26):** `NewReconstructionPage` (`client/`, see
   `docs/mvp-3rdparty-readiness-design.md` §3) puts `POST /incidents/reconstruct/pull`'s
   update path — the same read→mutate→`ReplaceOneAsync` this item describes — one click

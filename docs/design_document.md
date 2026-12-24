@@ -320,14 +320,17 @@ once ingested.
 identity for an incident. An engineer will widen or shift the window as they
 investigate — that is the same incident, not a new one. Providing an existing
 `incidentId` on a reconstruct call updates the record rather than creating a
-new one. Reconstruction and persistence are one atomic operation — splitting
-them creates a race condition where a stale record could be saved. This
-atomicity is per-call only, not cross-call: `PATCH /incidents/{id}` is a
-second writer of the same document, and a `PATCH` racing a concurrent
-window-update reconstruct on the same `incidentId` can silently drop
-whichever write lands second — no version/optimistic-concurrency check
-exists to prevent it. Documented, not fixed, at MVP — see `dev_notes.md`
-item **AE** and `api-spec.md`'s implementation notes.
+new one. **Known gap:** reconstruction and persistence are not atomic. A
+reconstruct call reads the incident, then runs the event re-query, sanitization
+and, if the dual-mode gate passes, the Anthropic call (up to
+`Anthropic:TimeoutSeconds`, 30s by default). Only then does it write the full
+document with `ReplaceOneAsync(IsUpsert = true)`, with no
+version/optimistic-concurrency check. Any concurrent writer of the same
+`incidentId`, whether a `PATCH /incidents/{id}` or another reconstruct, is
+last-write-wins, and whichever write lands second silently overwrites the
+first. A `DELETE /incidents/{id}` that lands during the AI call is undone,
+because the upsert re-creates the record. Documented, not fixed. See
+`dev_notes.md` item **AE** and `api-spec.md`'s implementation notes.
 
 **Key design decision — event-to-incident relationship:** `GET /incidents/{id}/events`
 works by loading the incident document, reading its current `window` and
@@ -374,6 +377,12 @@ pass the ingestion dedup check, both are valid records.
 Production (behind Caddy — see §2 and `docs/mvp-3rdparty-readiness-design.md` §2):
 ```
 https://<domain>/api
+```
+
+Local default (`docker-compose up` with no `SITE_DOMAIN`, served by Caddy with its local
+self-signed cert; pass `-k` to curl):
+```
+https://localhost/api
 ```
 
 Local dev without Caddy (`docker-compose.override.yml` in place, or running outside
@@ -468,7 +477,10 @@ http://localhost:5000
 **Reconstruct behaviour:**
 - No `incidentId` → creates new record, returns generated ID
 - `incidentId` provided → updates existing record, returns same ID
-- Reconstruction and persistence are atomic
+- Reconstruction and persistence are **not** atomic: the read, the AI call and
+  the upsert run in sequence with no concurrency check, so concurrent writers
+  are last-write-wins and a concurrent `DELETE` can be undone (known gap,
+  `dev_notes.md` item **AE**)
 - The `timeline` array in the response is assembled at request time from the
   events collection — it is never stored on the incident document
 
