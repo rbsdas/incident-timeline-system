@@ -98,8 +98,25 @@ record, not part of its identity.
 - No `incidentId` in request → creates new incident record, returns generated ID
 - `incidentId` provided → rebuilds timeline for new window, updates existing record, returns same ID
 
-Reconstruction and persistence must be one atomic operation — splitting them
-creates a race condition where a stale timeline could be saved on window update.
+**Known gap: reconstruction and persistence are not atomic.** The original design
+intent was a single atomic operation. The current `ReconstructionService.ReconstructAsync`
+runs these steps in order:
+
+1. Read the existing incident.
+2. Re-query events, sanitize, and run the dual-mode gate. If the gate passes, make the
+   Anthropic call, which can take up to `Anthropic:TimeoutSeconds`, 30s by default.
+3. Write the full document with `ReplaceOneAsync(IsUpsert = true)`, with no
+   version/optimistic-concurrency check.
+
+The consequences:
+
+- Concurrent writers to the same `incidentId` (a `PATCH`, or another reconstruct)
+  are last-write-wins. Fields one caller set can be silently dropped.
+- A `DELETE` that lands during the AI call is undone, because the upsert re-creates
+  the record.
+
+Documented, not fixed. See `dev_notes.md` item **AE**. Don't describe this path as
+atomic, and don't build anything that assumes it is.
 
 Incident metadata (`discoveredBy`, `severity`, `notes`, etc.) lives on the
 incident record. Events are immutable once ingested.

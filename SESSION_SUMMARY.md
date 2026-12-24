@@ -4,41 +4,37 @@
 
 ## Last completed
 
-Feature 12 (API response schema) is implemented on branch
-`feat/api-response-schema-dtos`, pending PR/merge. It split the previously-shared
-`EventTimelineItem` into two purpose-built DTOs — `TimelineEventDto` (lean,
-used for `timeline[]` on `POST /incidents/reconstruct` and `GET /incidents/{id}`)
-and `EventDetailDto` (full detail, with `id`/`ingestedAt`/`normalizedAt`, used
-for `GET /incidents/{id}/events`) — and added the envelope fields
-`IncidentEventsResult` was missing (`incidentId`, `filters`, `eventCount`,
-replacing the old `total`). It also added the window-update invariant test the
-feature was named for, but for pull-sourced incidents specifically
-(`PullSourcedWindowUpdateTests.cs`, wiring a real `ReconstructionService` to a
-real `PullReconstructionService` rather than mocking either, since the
-existing push-flow version of this test mocks nothing critical to the
-invariant).
+The 3rd-Party Readiness stage is three-quarters done; see
+`docs/mvp-3rdparty-readiness-sequencing.md`.
 
-Feature 11 (dual-mode AI gate) merged to `main` just before this via **PR #18**
-(`feat/dual-mode-gate`) — `ConfidentModeGateSettings`, `EvaluateConfidentModeGate`,
-and `BuildHumbleResult` in `ReconstructionService`, resolving `dev_notes.md`
-item **X**. Humble-mode `AIResult`s are now built directly in .NET whenever a
-timeline fails the confident-mode signal-quality gate, without ever calling
-`IIncidentAIService` or `IIncidentContextRetriever`.
+- **Seq connector:** done.
+- **React SPA (`client/`):** read-only v1 merged via **PR #32**. It covers login,
+  the incident list and incident detail. A Seq-only pull-reconstruct screen
+  followed in **PR #35**, and detail-page polish came in PRs #34 and #36.
+- **Caddy / TLS:** merged via **PR #33**. Caddy serves the API at
+  `https://localhost/api/...` and the SPA at `https://localhost`. For direct
+  `:5000` access, use `docker-compose.override.yml.example`.
 
-Group C (Features 11 + 12) is now fully done.
+Everything merged since then (PRs #37–#41) has been docs-only: the case study,
+README updates and a reconstruct-status note.
+
+MVP itself is complete. Feature 12 (API response schema DTOs) merged via
+**PR #19**, and the incident `GET`/`PATCH`/`DELETE` endpoints merged via
+**PR #20**.
 
 ## What's next
 
-See `docs/mvp-sequencing.md` (gitignored, local-only) for the current
-remaining-work table and estimates. As of this update: only Item 13 (API key
-auth, Group A) and the independent E/P/Q + R group (`GET`/`PATCH`/`DELETE`
-incident endpoints, PII disclaimer in API docs) are left for MVP — none of
-them depend on each other or on anything still in flight.
+RAG (Qdrant + Voyage AI) is the last 3rd-Party Readiness item, and it has not
+started. Its design is in `docs/mvp-3rdparty-readiness-design.md`, and that
+doc's "For Later" section lists the deferred v1 scope. The known incident-write
+concurrency gaps are documented in `docs/dev_notes.md` item **AE** and remain
+unfixed.
 
 ## Resume prompt
 
 Paste this into a new Claude Code session in this repo to continue:
 
-> Read `SESSION_SUMMARY.md` at the repo root, then `docs/mvp-sequencing.md`
-> for the current remaining-work table. No feature is currently in progress —
-> pick the next item from that table, or ask what to work on next.
+> Read `SESSION_SUMMARY.md` at the repo root, then
+> `docs/mvp-3rdparty-readiness-sequencing.md` for the current status table.
+> No feature is currently in progress. RAG is the next unstarted item, or ask
+> what to work on next.

@@ -12,6 +12,13 @@ Production (behind Caddy — see `docs/mvp-3rdparty-readiness-design.md` §2):
 https://<domain>/api
 ```
 
+Local default (`docker-compose up` with no `SITE_DOMAIN`, served by Caddy with its local
+self-signed cert; pass `-k` to curl):
+
+```
+https://localhost/api
+```
+
 Local dev without Caddy (`docker-compose.override.yml` in place, or running outside
 Docker):
 
@@ -127,7 +134,7 @@ Queries events by window, normalizes, sorts chronologically, and assembles the t
 
 If `incidentId` is provided, the existing incident record is updated with the new window. If omitted, a new incident record is created and a generated `incidentId` is returned.
 
-Reconstruction and persistence are one atomic operation.
+Reconstruction and persistence are **not** atomic (known gap). The incident is read first, then the timeline is rebuilt and analyzed, which can include an Anthropic call of up to 30s. Finally the full document is written as an upsert with no concurrency check. Concurrent writes to the same `incidentId` are last-write-wins, and a `DELETE` that lands during the call is undone (the record is re-created). See [Notes for implementation](#notes-for-implementation) and `dev_notes.md` item **AE**.
 
 #### Request body
 
@@ -647,4 +654,4 @@ Same response shape as `POST /incidents/reconstruct`. The caller cannot distingu
 - `POST /incidents/reconstruct` (push) and `POST /incidents/reconstruct/pull` return the same response shape. The caller cannot distinguish ingestion mode from the response.
 - The `connector.type` field on the pull endpoint maps directly to an `IEventSourceConnector` implementation resolved at runtime. Adding a new connector type requires no endpoint changes.
 - `PATCH /incidents/{incidentId}`'s `null`/absent fields mean "leave unchanged," not "clear the field" — the same limitation was retrofitted onto `POST /incidents/reconstruct`'s update path for `severity`/`notes`/`discoveredBy`. There is currently no way to explicitly clear one of these fields to `null` via either endpoint; send `""` as a workaround. See `dev_notes.md` item **P**.
-- `PATCH /incidents/{incidentId}` and `POST /incidents/reconstruct`'s update path both do an unprotected read-modify-write against the incident document — there is no optimistic-concurrency check. A `PATCH` racing a concurrent window-update reconstruct call on the same `incidentId` can silently drop whichever write lands second. Documented, not fixed, at MVP — see `dev_notes.md` item **AE**.
+- `PATCH /incidents/{incidentId}` and `POST /incidents/reconstruct`'s update path both do an unprotected read-modify-write against the incident document — there is no optimistic-concurrency check. A `PATCH` racing a concurrent window-update reconstruct call on the same `incidentId` can silently drop whichever write lands second. Likewise, a `DELETE /incidents/{incidentId}` that lands while a reconstruct call on the same incident is in flight (e.g. during its Anthropic call) is undone: the reconstruct's write is an upsert, so it re-creates the deleted record. Documented, not fixed, at MVP — see `dev_notes.md` item **AE**.

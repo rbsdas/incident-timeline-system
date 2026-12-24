@@ -156,6 +156,12 @@ wrong value, gets `401 Unauthorized`. The expected value is whatever you set `AP
 to in `.env` (Docker) or `ApiKey:Key` to via `dotnet user-secrets` (local Development
 outside Docker). All example commands below assume this header is set.
 
+> **Base URL for the examples below:** they use `http://localhost:5000`, which is only
+> reachable with the override file (see [Run](#run)) or with `dotnet run`. On the default
+> `docker-compose up` path, Caddy fronts the API, so swap the base URL for
+> `https://localhost/api`. Add `-k` while you're on Caddy's local self-signed cert. For
+> example: `curl -k -X POST https://localhost/api/events/ingest ...`
+
 ---
 
 ## Load the seed dataset
