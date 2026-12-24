@@ -15,8 +15,10 @@ The 3rd-Party Readiness stage is three-quarters done; see
   `https://localhost/api/...` and the SPA at `https://localhost`. For direct
   `:5000` access, use `docker-compose.override.yml.example`.
 
-Everything merged since then (PRs #37–#41) has been docs-only: the case study,
-README updates and a reconstruct-status note.
+Everything merged since then (PRs #37–#42) has been docs-only: the case study,
+README updates, a reconstruct-status note, and a doc-drift fix (**PR #42**). That
+fix rewrote the "reconstruct + persist is atomic" claim as a known gap
+(`dev_notes.md` item **AE**).
 
 MVP itself is complete. Feature 12 (API response schema DTOs) merged via
 **PR #19**, and the incident `GET`/`PATCH`/`DELETE` endpoints merged via
